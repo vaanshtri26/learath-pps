@@ -19,6 +19,9 @@ type SceneProps = {
   onToggleEve: () => void
   selectedPhoton: BB84Photon | null
   theme?: ThemeMode
+  paused?: boolean
+  onTogglePause?: () => void
+  onReset?: () => void
 }
 
 function NetworkNode({
@@ -76,18 +79,20 @@ function TransmissionPhotons({
   animationKey,
   selectedPhotonId,
   onPhotonSelect,
+  paused = false,
 }: {
   photons: BB84Photon[]
   eveEnabled: boolean
   animationKey: number
   selectedPhotonId: number | null
   onPhotonSelect: (photonId: number) => void
+  paused?: boolean
 }) {
   const meshRefs = useRef<Array<THREE.Mesh | null>>([])
-  const startTime = useRef<number | null>(null)
+  const elapsedRef = useRef<number>(0)
 
   useEffect(() => {
-    startTime.current = null
+    elapsedRef.current = 0
     meshRefs.current.forEach(mesh => {
       if (mesh) mesh.visible = false
     })
@@ -99,11 +104,12 @@ function TransmissionPhotons({
     }
   }, [])
 
-  useFrame(({ clock }) => {
+  useFrame((_, delta) => {
     if (!photons.length) return
-    if (startTime.current === null) startTime.current = clock.elapsedTime
-
-    const elapsed = clock.elapsedTime - startTime.current
+    if (!paused) {
+      elapsedRef.current += Math.min(delta, 0.05)
+    }
+    const elapsed = elapsedRef.current
     const stagger = 0.14
     const duration = eveEnabled ? 1.55 : 1.25
 
@@ -246,7 +252,8 @@ function QuantumNetwork({
   selectedPhotonId,
   onPhotonSelect,
   selectedPhoton,
-}: Omit<SceneProps, 'onInitialize' | 'onToggleEve'> & {
+  paused = false,
+}: Omit<SceneProps, 'onInitialize' | 'onToggleEve' | 'onTogglePause' | 'onReset'> & {
   controlsRef: RefObject<OrbitControlsInstance | null>
 }) {
   const visiblePhotons = result?.photons.slice(0, 12) ?? []
@@ -284,6 +291,7 @@ function QuantumNetwork({
           animationKey={animationKey}
           selectedPhotonId={selectedPhotonId}
           onPhotonSelect={onPhotonSelect}
+          paused={paused}
         />
       )}
 
@@ -318,6 +326,9 @@ export default function QuantumScene3D({
   onToggleEve,
   selectedPhoton,
   theme = 'dark',
+  paused = false,
+  onTogglePause,
+  onReset,
 }: SceneProps) {
   const sectionRef = useRef<HTMLElement>(null)
   const controlsRef = useRef<OrbitControlsInstance | null>(null)
@@ -366,8 +377,17 @@ export default function QuantumScene3D({
             className="quantum-initialize-button"
             onClick={onInitialize}
           >
-            {result ? '↻ RE-RUN BB84' : '⚛ INITIALIZE BB84'}
+            {result ? '↻ RUN AGAIN' : '⚛ START BB84'}
           </button>
+          {onTogglePause && result && (
+            <button
+              type="button"
+              className="quantum-reset-button"
+              onClick={onTogglePause}
+            >
+              {paused ? '▶ RESUME' : '⏸ PAUSE'}
+            </button>
+          )}
           <button
             type="button"
             className={`eve-toggle compact-toggle ${eveEnabled ? 'active' : ''}`}
@@ -376,6 +396,15 @@ export default function QuantumScene3D({
           >
             {eveEnabled ? 'EVE: ON' : 'EVE: OFF'}
           </button>
+          {onReset && result && (
+            <button
+              type="button"
+              className="quantum-reset-button"
+              onClick={onReset}
+            >
+              ✕ RESET
+            </button>
+          )}
           <button
             type="button"
             className="quantum-reset-button"
@@ -407,7 +436,7 @@ export default function QuantumScene3D({
             dpr={[1, 1.5]}
             gl={{ antialias: true }}
           >
-            <color attach="background" args={[theme === 'dark' ? '#141110' : '#262320']} />
+            <color attach="background" args={[theme === 'dark' ? '#12080a' : '#26181b']} />
             <QuantumNetwork
               eveEnabled={eveEnabled}
               result={result}
@@ -416,6 +445,7 @@ export default function QuantumScene3D({
               selectedPhotonId={selectedPhotonId}
               onPhotonSelect={onPhotonSelect}
               selectedPhoton={selectedPhoton}
+              paused={paused}
             />
           </Canvas>
         </WebGLErrorBoundary>

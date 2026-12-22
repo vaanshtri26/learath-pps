@@ -131,7 +131,7 @@ export function TelemetryMarquee({
 
   const qberStr = result ? `QBER // ${result.qber.toFixed(1)}%` : 'QBER // AWAITING RUN'
   const accStr = `DATASET // ${QKD_MODEL_DATA.profile.rows.toLocaleString()} ROWS · NB ACC ${(QKD_MODEL_DATA.metrics.accuracy * 100).toFixed(2)}%`
-  const modeStr = `THEME // ${theme === 'dark' ? 'PHOSPHOR-CHARCOAL' : 'PAPER-STONE'}`
+  const modeStr = `THEME // ${theme === 'dark' ? 'OXBLOOD-DARK' : 'PAPER-LIGHT'}`
   const eveStr = `CHANNEL // ${eveEnabled ? 'EVE ARMED' : 'CLEAN'}`
 
   const line = `// Q-SHIELD // BB84 PROTOCOL // ${statusStr} // ${qberStr} // ${eveStr} // ${accStr} // ${modeStr} // EDUCATIONAL SIMULATOR // `

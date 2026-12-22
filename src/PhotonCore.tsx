@@ -97,8 +97,13 @@ export default function PhotonCore({ eveActive, theme }: Props) {
     let rotY = 0.35
     const rotX = 0.22
     let t = 0
+    let inView = true
 
     const draw = () => {
+      if (!inView) {
+        rafId = 0
+        return
+      }
       const dpr = Math.min(window.devicePixelRatio || 1, 2)
       const w = canvas.clientWidth || 360
       const h = canvas.clientHeight || 250
@@ -200,15 +205,31 @@ export default function PhotonCore({ eveActive, theme }: Props) {
         ctx.fillRect(p.x - sz / 2, p.y - sz / 2, sz, sz)
       }
 
-      if (!reducedMotion) {
+      if (!reducedMotion && inView) {
         rotY += 0.008
         t += 0.025
         rafId = window.requestAnimationFrame(draw)
       }
     }
 
+    let observer: IntersectionObserver | null = null
+    if (typeof IntersectionObserver !== 'undefined') {
+      observer = new IntersectionObserver(
+        entries => {
+          const visible = entries[0]?.isIntersecting ?? true
+          inView = visible
+          if (visible && !rafId && !reducedMotion) {
+            rafId = window.requestAnimationFrame(draw)
+          }
+        },
+        { rootMargin: '120px 0px' }
+      )
+      observer.observe(canvas)
+    }
+
     draw()
     return () => {
+      observer?.disconnect()
       if (rafId) window.cancelAnimationFrame(rafId)
     }
   }, [stateId, disturbed, theme])

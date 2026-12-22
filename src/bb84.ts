@@ -38,10 +38,12 @@ export interface SimulateOptions {
   attackMode?: AttackMode
   eveInterceptionRate?: number
   useWebCrypto?: boolean
+  seed?: number | null
 }
 
 export interface SimulationResult {
   runId: number
+  seedUsed: number | null
   photons: Photon[]
   siftedKey: number[]
   bobKey: number[]
@@ -109,6 +111,23 @@ export interface MonteCarloSummary {
 
 let runCounter = 0
 
+function createMulberry32(seed: number): () => number {
+  let a = seed | 0
+  return () => {
+    a = (a + 0x6d2b79f5) | 0
+    let t = Math.imul(a ^ (a >>> 15), 1 | a)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+function makeRng(useWebCrypto: boolean, seed: number | null): () => number {
+  if (seed !== null && Number.isFinite(seed)) {
+    return createMulberry32(Math.trunc(seed))
+  }
+  return () => secureRandomFloat(useWebCrypto)
+}
+
 function secureRandomFloat(useWebCrypto: boolean): number {
   if (useWebCrypto && typeof globalThis.crypto?.getRandomValues === 'function') {
     const arr = new Uint32Array(1)
@@ -118,22 +137,24 @@ function secureRandomFloat(useWebCrypto: boolean): number {
   return Math.random()
 }
 
-const randomBit = (useWebCrypto = false, biasZero = 0.5): number =>
-  secureRandomFloat(useWebCrypto) < biasZero ? 0 : 1
+const randomBitFrom = (rng: () => number, biasZero = 0.5): number =>
+  rng() < biasZero ? 0 : 1
 
-const randomBasis = (useWebCrypto = false, biasRectilinear = 0.5): Basis =>
-  secureRandomFloat(useWebCrypto) < biasRectilinear ? '+' : '×'
+const randomBasisFrom = (rng: () => number, biasRectilinear = 0.5): Basis =>
+  rng() < biasRectilinear ? '+' : '×'
 
 export function measurePhoton(
   preparedBit: number,
   preparedBasis: Basis,
   measurementBasis: Basis,
-  useWebCrypto = false
+  useWebCrypto = false,
+  rng?: () => number
 ): number {
   if (preparedBasis === measurementBasis) {
     return preparedBit
   }
-  return randomBit(useWebCrypto)
+  const gen = rng ?? (() => secureRandomFloat(useWebCrypto))
+  return randomBitFrom(gen)
 }
 
 export function assessSecurity(
@@ -190,11 +211,11 @@ function shannonBinaryEntropy(bits: number[]): number {
 
 function selectSampleIndices(
   siftedLength: number,
-  useWebCrypto: boolean
+  rng: () => number
 ): number[] {
   const indices = Array.from({ length: siftedLength }, (_, i) => i)
   for (let i = indices.length - 1; i > 0; i--) {
-    const j = Math.floor(secureRandomFloat(useWebCrypto) * (i + 1))
+    const j = Math.floor(rng() * (i + 1))
     ;[indices[i], indices[j]] = [indices[j], indices[i]]
   }
   const sampleSize = siftedLength >= 4 ? Math.ceil(siftedLength * 0.25) : Math.min(1, siftedLength)
@@ -216,6 +237,10 @@ export function simulateBB84(
   const channelNoiseRate = Math.max(0, Math.min(0.25, opts.channelNoiseRate ?? 0))
   const eveInterceptionRate = Math.max(0, Math.min(1, opts.eveInterceptionRate ?? 1))
   const useWebCrypto = Boolean(opts.useWebCrypto)
+  const seedUsed = opts.seed !== undefined && opts.seed !== null && Number.isFinite(opts.seed)
+    ? Math.trunc(opts.seed)
+    : null
+  const rng = makeRng(useWebCrypto, seedUsed)
 
   // Illustrative photon-detection probability for toy stealth modes;
   // normal / intercept-resend keep 100% arrival so standard BB84 sifting stays exact.
@@ -231,8 +256,8 @@ export function simulateBB84(
   const basisBias = attackMode === 'rng-bias' ? 0.72 : 0.5
 
   for (let i = 0; i < count; i++) {
-    const aliceBit = randomBit(useWebCrypto, bitBias)
-    const aliceBasis = randomBasis(useWebCrypto, basisBias)
+    const aliceBit = randomBitFrom(rng, bitBias)
+    const aliceBasis = randomBasisFrom(rng, basisBias)
 
     let eveBasis: Basis | null = null
     let eveBit: number | null = null
@@ -242,11 +267,11 @@ export function simulateBB84(
 
     const interceptsThisPhoton =
       attackMode === 'intercept-resend'
-      && secureRandomFloat(useWebCrypto) < eveInterceptionRate
+      && rng() < eveInterceptionRate
 
     if (interceptsThisPhoton) {
-      eveBasis = randomBasis(useWebCrypto)
-      eveBit = measurePhoton(aliceBit, aliceBasis, eveBasis, useWebCrypto)
+      eveBasis = randomBasisFrom(rng)
+      eveBit = measurePhoton(aliceBit, aliceBasis, eveBasis, useWebCrypto, rng)
       eveDisturbed = eveBasis !== aliceBasis
       transmittedBit = eveBit
       transmittedBasis = eveBasis
@@ -257,18 +282,19 @@ export function simulateBB84(
     }
 
     const detected = detectionProbability === 1
-      || secureRandomFloat(useWebCrypto) < detectionProbability
+      || rng() < detectionProbability
 
-    const bobBasis = randomBasis(useWebCrypto)
+    const bobBasis = randomBasisFrom(rng)
     let bobBit = measurePhoton(
       transmittedBit,
       transmittedBasis,
       bobBasis,
-      useWebCrypto
+      useWebCrypto,
+      rng
     )
 
     let channelNoiseFlipped = false
-    if (channelNoiseRate > 0 && secureRandomFloat(useWebCrypto) < channelNoiseRate) {
+    if (channelNoiseRate > 0 && rng() < channelNoiseRate) {
       bobBit = bobBit === 0 ? 1 : 0
       channelNoiseFlipped = true
     }
@@ -295,7 +321,7 @@ export function simulateBB84(
   const siftedPhotonsList = photons.filter(photon => photon.matched)
   const siftedKey = siftedPhotonsList.map(photon => photon.aliceBit)
   const bobKey = siftedPhotonsList.map(photon => photon.bobBit)
-  const sampleIndices = selectSampleIndices(siftedKey.length, useWebCrypto)
+  const sampleIndices = selectSampleIndices(siftedKey.length, rng)
   const sampleSet = new Set(sampleIndices)
   const remainingAliceKey = siftedKey.filter((_, idx) => !sampleSet.has(idx))
   const remainingBobKey = bobKey.filter((_, idx) => !sampleSet.has(idx))
@@ -323,6 +349,7 @@ export function simulateBB84(
 
   return {
     runId: ++runCounter,
+    seedUsed,
     photons,
     siftedKey,
     bobKey,

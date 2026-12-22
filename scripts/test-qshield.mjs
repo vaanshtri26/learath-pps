@@ -45,6 +45,13 @@ assert.equal(
 )
 assert.equal(clean.remainingAliceKey.length, clean.remainingBobKey.length)
 
+// 2b. Deterministic seeded runs must be reproducible bit-for-bit
+const seededA = simulateBB84({ count: 64, eveEnabled: true, attackMode: 'intercept_resend', channelNoiseRate: 0.02, seed: 2026 })
+const seededB = simulateBB84({ count: 64, eveEnabled: true, attackMode: 'intercept_resend', channelNoiseRate: 0.02, seed: 2026 })
+assert.equal(seededA.seedUsed, 2026)
+assert.equal(seededA.qber, seededB.qber, 'Deterministic seed must produce identical QBER')
+assert.deepEqual(seededA.siftedKey, seededB.siftedKey, 'Deterministic seed must produce identical sifted keys')
+
 // 3. Intercept-resend Monte Carlo convergence (~25% expected QBER)
 const mc = runMonteCarlo(60, 256, true, 0)
 assert.ok(mc.meanQber > 20 && mc.meanQber < 30, `Expected mean QBER near 25%, got ${mc.meanQber.toFixed(2)}%`)
