@@ -295,14 +295,14 @@ export default function QuantumCircuitExplorer({
           role="img"
           aria-label={`BB84 quantum circuit for ${operatorFormula(aliceBit, aliceBasis)} with Bob in ${bobBasis === '+' ? 'Z' : 'X'} basis`}
         >
-          {/* Background zone bands */}
-          <rect x="65" y="14" width="215" height="122" fill="rgba(200,157,84,0.06)" stroke="rgba(200,157,84,0.28)" strokeDasharray="4 4" />
+          {/* Soft borderless background zone bands (Approved G1 Palette) */}
+          <rect x="65" y="14" width="215" height="122" rx="4" fill="rgba(230, 223, 213, 0.03)" stroke="none" />
           <text x="76" y="32" className="qc-zone-label">ALICE PREPARATION</text>
 
-          <rect x="305" y="14" width="250" height="122" fill={eveEnabled ? 'rgba(224,86,86,0.08)' : 'rgba(122,215,240,0.05)'} stroke={eveEnabled ? 'rgba(224,86,86,0.45)' : 'rgba(122,215,240,0.25)'} strokeDasharray="4 4" />
+          <rect x="305" y="14" width="250" height="122" rx="4" fill={eveEnabled ? 'rgba(239, 101, 64, 0.06)' : 'rgba(230, 223, 213, 0.02)'} stroke="none" />
           <text x="316" y="32" className="qc-zone-label">{eveEnabled ? 'CHANNEL + EVE INTERCEPT' : 'QUANTUM CHANNEL'}</text>
 
-          <rect x="580" y="14" width="250" height="122" fill="rgba(184,115,68,0.07)" stroke="rgba(184,115,68,0.32)" strokeDasharray="4 4" />
+          <rect x="580" y="14" width="250" height="122" rx="4" fill="rgba(230, 223, 213, 0.03)" stroke="none" />
           <text x="591" y="32" className="qc-zone-label">BOB MEASUREMENT</text>
 
           {/* Quantum wire label & line */}
@@ -312,17 +312,18 @@ export default function QuantumCircuitExplorer({
             y1="80"
             x2="860"
             y2="80"
-            stroke={activeStep >= 0 ? '#7ad7f0' : 'rgba(232,237,231,0.3)'}
+            stroke={activeStep >= 0 ? '#78B7C2' : '#3A3330'}
             strokeWidth="2.5"
           />
 
           {/* Active signal pulse along quantum wire */}
           {activeStep <= 6 && (
             <circle
+              className="qc-pulse-dot"
               cx={[78, 132, 224, 345, 430, 640, 760][activeStep]}
               cy="80"
               r="7"
-              fill={activeStep === 4 && eveEnabled ? '#e05656' : '#7ad7f0'}
+              fill={activeStep === 4 && eveEnabled ? '#EF6540' : '#78B7C2'}
               opacity="0.95"
             />
           )}
@@ -377,30 +378,30 @@ export default function QuantumCircuitExplorer({
           </g>
 
           {/* Classical Output Bit */}
-          <line x1="790" y1="77" x2="862" y2="77" stroke="#e8a84a" strokeWidth="1.6" />
-          <line x1="790" y1="83" x2="862" y2="83" stroke="#e8a84a" strokeWidth="1.6" />
-          <rect x="862" y="58" width="98" height="44" fill="rgba(232,168,74,0.12)" stroke="#e8a84a" />
+          <line x1="790" y1="77" x2="862" y2="77" stroke="#A69C93" strokeWidth="1.6" />
+          <line x1="790" y1="83" x2="862" y2="83" stroke="#A69C93" strokeWidth="1.6" />
+          <rect x="862" y="58" width="98" height="44" fill="#1B1715" stroke="#E6DFD5" />
           <text x="911" y="78" textAnchor="middle" className="qc-gate-text-sm">BIT = {bobOutcome}</text>
           <text x="911" y="94" textAnchor="middle" className="qc-sub-label">CLASSICAL OUT</text>
 
           {/* Separate Authenticated Classical Channel (Basis Reconciliation / Sifting) */}
           <text x="16" y="182" className="qc-wire-tag-muted">c  AUTH</text>
-          <line x1="68" y1="176" x2="862" y2="176" stroke="#c89d54" strokeWidth="1.4" strokeDasharray="6 4" />
-          <line x1="68" y1="181" x2="862" y2="181" stroke="#c89d54" strokeWidth="1.4" strokeDasharray="6 4" />
+          <line x1="68" y1="176" x2="862" y2="176" stroke="#6E655E" strokeWidth="1.4" strokeDasharray="6 4" />
+          <line x1="68" y1="181" x2="862" y2="181" stroke="#6E655E" strokeWidth="1.4" strokeDasharray="6 4" />
 
           {/* Vertical classical basis announcements (no secret bits sent!) */}
-          <line x1="224" y1="136" x2="224" y2="176" stroke="#c89d54" strokeWidth="1.2" strokeDasharray="3 3" />
-          <circle cx="224" cy="178" r="4" fill="#c89d54" />
-          <line x1="640" y1="136" x2="640" y2="176" stroke="#c89d54" strokeWidth="1.2" strokeDasharray="3 3" />
-          <circle cx="640" cy="178" r="4" fill="#c89d54" />
+          <line x1="224" y1="136" x2="224" y2="176" stroke="#6E655E" strokeWidth="1.2" strokeDasharray="3 3" />
+          <circle cx="224" cy="178" r="4" fill="#A69C93" />
+          <line x1="640" y1="136" x2="640" y2="176" stroke="#6E655E" strokeWidth="1.2" strokeDasharray="3 3" />
+          <circle cx="640" cy="178" r="4" fill="#A69C93" />
 
           <rect
             x="332"
             y="156"
             width="290"
             height="46"
-            fill={activeStep === 7 ? 'rgba(200,157,84,0.22)' : 'rgba(14,31,24,0.88)'}
-            stroke={basesMatch ? '#7ad7f0' : '#c89d54'}
+            fill={activeStep === 7 ? '#2E2825' : '#141110'}
+            stroke={basesMatch ? '#78B7C2' : '#6E655E'}
           />
           <text x="477" y="176" textAnchor="middle" className="qc-gate-text-sm">
             CLASSICAL SIFTING: A({aliceBasis === '+' ? 'Z' : 'X'}) vs B({bobBasis === '+' ? 'Z' : 'X'})

@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
+  DEMO_ALERT_QBER,
   securityExplanation,
   securityHeadline,
   type AttackMode,
   type Basis,
+  type Photon,
   type SimulationResult
 } from './bb84'
 import { POLARIZATION_STATES, photonSymbol, type PolarizationId } from './polarization'
@@ -13,8 +15,17 @@ import ValidationLab from './ValidationLab'
 import ProjectInfo from './ProjectInfo'
 import ColabBridgeLab from './ColabBridgeLab'
 import QuantumCircuitExplorer from './QuantumCircuitExplorer'
+import IbmHardwareLab from './IbmHardwareLab'
 
-type LabModuleTab = 'circuit' | 'photons' | 'distillation' | 'telemetry' | 'montecarlo' | 'reference' | 'colab'
+export type LabModuleTab =
+  | 'circuit'
+  | 'photons'
+  | 'distillation'
+  | 'telemetry'
+  | 'montecarlo'
+  | 'reference'
+  | 'colab'
+  | 'ibm-hardware'
 type TableFilter = 'all' | 'errors' | 'key'
 
 interface QuantumStateLabProps {
@@ -26,15 +37,35 @@ interface QuantumStateLabProps {
   seedInput: number
   paused: boolean
   settingsDirty: boolean
+  requestedTab?: LabModuleTab
+  onTabChange?: (tab: LabModuleTab) => void
   onPhotonCountChange: (n: number) => void
   onAttackModeChange: (m: AttackMode) => void
   onNoiseChange: (r: number) => void
   onUseFixedSeedChange: (v: boolean) => void
   onSeedChange: (s: number) => void
   onToggleEve: () => void
+  onSelectScenario?: (mode: AttackMode, noise: number) => void
   onTogglePause: () => void
   onRun: () => void
   onReset: () => void
+}
+
+const DIAL_CYCLE_ORDER: PolarizationId[] = ['H', 'V', 'D', 'A']
+
+function describePhotonStory(p: Photon): string {
+  const sym = photonSymbol(p.aliceBit, p.aliceBasis)
+  if (!p.matched) {
+    return `Alice used ${p.aliceBasis}, Bob used ${p.bobBasis} → filters didn't match, so they safely threw it away.`
+  }
+  if (p.error) {
+    const cause = p.eveBasis
+      ? `Eve peeked with ${p.eveBasis} and disturbed the state`
+      : 'Fiber noise flipped the polarization'
+    return `Alice sent ${sym} (bit ${p.aliceBit}, ${p.aliceBasis}). ${cause}, so Bob's matching ${p.bobBasis} filter read ${p.bobBit} → bit error detected!`
+  }
+  const eveNote = p.eveBasis ? `Eve happened to guess ${p.eveBasis}. ` : ''
+  return `Alice sent ${sym} (bit ${p.aliceBit}, ${p.aliceBasis}). ${eveNote}Bob used the matching ${p.bobBasis} filter and got ${p.bobBit} → kept for the secret key.`
 }
 
 export default function QuantumStateLab({
@@ -46,25 +77,35 @@ export default function QuantumStateLab({
   seedInput,
   paused,
   settingsDirty,
+  requestedTab,
+  onTabChange,
   onPhotonCountChange,
   onAttackModeChange,
   onNoiseChange,
   onUseFixedSeedChange,
   onSeedChange,
   onToggleEve,
+  onSelectScenario,
   onTogglePause,
   onRun,
   onReset
 }: QuantumStateLabProps) {
-  // Interactive single-qubit basis sandbox
+  // Interactive single-qubit basis toy
   const [selectedStateId, setSelectedStateId] = useState<PolarizationId>('H')
   const [bobBasis, setBobBasis] = useState<Basis>('+')
   const [trialOutcomes, setTrialOutcomes] = useState<number[]>([])
+  const [shotBatchId, setShotBatchId] = useState(0)
 
-  // Channel playback & inspector
+  // Channel playback, advanced drawer & inspector
+  const [showAdvanced, setShowAdvanced] = useState(false)
   const [selectedPhotonId, setSelectedPhotonId] = useState<number>(1)
   const [activeWaveIdx, setActiveWaveIdx] = useState(0)
-  const [activeTab, setActiveTab] = useState<LabModuleTab>('photons')
+  const [internalTab, setInternalTab] = useState<LabModuleTab>(requestedTab ?? 'photons')
+  const activeTab: LabModuleTab = requestedTab && onTabChange ? requestedTab : internalTab
+  const setActiveTab = (tab: LabModuleTab) => {
+    setInternalTab(tab)
+    onTabChange?.(tab)
+  }
   const [tableFilter, setTableFilter] = useState<TableFilter>('all')
   const [showAllRows, setShowAllRows] = useState(false)
 
@@ -72,7 +113,10 @@ export default function QuantumStateLab({
   const basisMatches = selectedState.basis === bobBasis
   const eveEnabled = attackMode !== 'none'
 
-  // Animate packet pulse across the 12-photon channel visualizer unless paused
+  const isCleanScenario = attackMode === 'none' && channelNoiseRate === 0
+  const isNoisyScenario = attackMode === 'none' && channelNoiseRate >= 0.05
+
+  // Animate packet pulse across the 12-photon light beam unless paused
   useEffect(() => {
     if (paused || !result) return
     const timer = window.setInterval(() => {
@@ -81,6 +125,13 @@ export default function QuantumStateLab({
     return () => window.clearInterval(timer)
   }, [paused, result])
 
+  const cycleAliceAngle = () => {
+    const idx = DIAL_CYCLE_ORDER.indexOf(selectedStateId)
+    const nextId = DIAL_CYCLE_ORDER[(idx + 1) % DIAL_CYCLE_ORDER.length]
+    setSelectedStateId(nextId)
+    setTrialOutcomes([])
+  }
+
   const runSingleQubitTrial = (shots: number) => {
     const next: number[] = []
     for (let i = 0; i < shots; i++) {
@@ -88,6 +139,17 @@ export default function QuantumStateLab({
       else next.push(Math.random() < 0.5 ? 0 : 1)
     }
     setTrialOutcomes(next)
+    setShotBatchId(prev => prev + 1)
+  }
+
+  const triggerScenario = (mode: AttackMode, noise: number) => {
+    if (onSelectScenario) {
+      onSelectScenario(mode, noise)
+    } else {
+      onAttackModeChange(mode)
+      onNoiseChange(noise)
+      onRun()
+    }
   }
 
   const displayedPhoton = useMemo(() => {
@@ -107,59 +169,61 @@ export default function QuantumStateLab({
 
   const zeroCount = trialOutcomes.filter(b => b === 0).length
   const oneCount = trialOutcomes.length - zeroCount
+  const aliceAngleDeg = -((selectedState.radians * 180) / Math.PI)
+  const isAlert = result
+    ? result.securityStatus === 'DISTURBANCE_DETECTED' || result.qber >= DEMO_ALERT_QBER
+    : false
 
   return (
     <section id="lab" className="qsl-section" aria-label="Interactive Quantum State Laboratory">
       <div className="qsl-inner">
         <header className="qsl-header">
-          <p className="qsl-kicker">INTERACTIVE INSTRUMENT // QUANTUM STATE LABORATORY</p>
+          <p className="qsl-kicker">INTERACTIVE PLAYGROUND // QUANTUM STATE LABORATORY</p>
           <h2 className="qsl-title">Test the physics yourself.</h2>
           <p className="qsl-lead">
-            Every readout below is computed live from the simulated BB84 photon sequence in{' '}
-            <code>src/bb84.ts</code> — never hardcoded. Experiment with single-qubit measurement
-            bases, run full transmissions with or without Eve, and inspect real 8,000-session QKD
-            threat telemetry.
+            Spin a single photon filter, drop a spy onto a live quantum line, or dive into the
+            recorded IBM Quantum hardware run. Every number below is computed live by{' '}
+            <code>src/bb84.ts</code> — never hardcoded.
           </p>
         </header>
 
-        {/* PART 1: SINGLE-QUBIT POLARIZATION & BASIS ANALYZER */}
+        {/* PART 1: PLAYFUL OPEN INTERACTIVE POLARIZATION TOY */}
         <div className="qsl-sandbox">
           <div className="qsl-sandbox-left">
-            <p className="qsl-eyebrow">01 // SINGLE-QUBIT BASIS ANALYZER</p>
-            <h3>Prepare a BB84 State &amp; Choose Bob&apos;s Basis</h3>
+            <p className="qsl-eyebrow">01 // SINGLE-PHOTON TOY</p>
+            <h3 className="qsl-toy-title">Play with one quantum bit.</h3>
             <p className="qsl-muted">
-              Consistent encoding across the entire simulator: Rectilinear <code>Z (+)</code> uses{' '}
-              <code>H=0</code>, <code>V=1</code>; Diagonal <code>X (×)</code> uses{' '}
-              <code>+45°=0</code>, <code>−45°=1</code>.
+              Pick an angle for Alice&apos;s filter and Bob&apos;s filter — or click directly on the
+              dial — then fire a shot to see when quantum mechanics guarantees a match vs. flips a
+              coin.
             </p>
 
-            <div className="qsl-state-grid" role="group" aria-label="Select BB84 photon state">
-              {POLARIZATION_STATES.map(st => (
-                <button
-                  key={st.id}
-                  type="button"
-                  className={`qsl-state-btn ${selectedStateId === st.id ? 'active' : ''}`}
-                  onClick={() => {
-                    setSelectedStateId(st.id)
-                    setTrialOutcomes([])
-                  }}
-                >
-                  <span className="qsl-symbol">{st.symbol}</span>
-                  <span>
-                    <strong>
-                      {st.id} ({st.angle})
-                    </strong>
-                    <small>
-                      {st.basis === '+' ? 'Z (+)' : 'X (×)'} · Bit {st.bit}
-                    </small>
-                  </span>
-                </button>
-              ))}
+            <div className="qsl-toy-group">
+              <span className="qsl-eyebrow">ALICE&apos;S PHOTON ANGLE</span>
+              <div className="qsl-pill-group" role="group" aria-label="Select BB84 photon state">
+                {POLARIZATION_STATES.map(st => (
+                  <button
+                    key={st.id}
+                    type="button"
+                    className={`qsl-pill ${selectedStateId === st.id ? 'active' : ''}`}
+                    onClick={() => {
+                      setSelectedStateId(st.id)
+                      setTrialOutcomes([])
+                    }}
+                    aria-pressed={selectedStateId === st.id}
+                  >
+                    <span className="qsl-pill-sym" aria-hidden="true">
+                      {st.symbol}
+                    </span>{' '}
+                    {st.id} {st.angle} · Bit {st.bit} ({st.basis})
+                  </button>
+                ))}
+              </div>
             </div>
 
-            <div className="qsl-basis-row">
-              <span className="qsl-eyebrow">BOB&apos;S MEASUREMENT BASIS</span>
-              <div className="qsl-pill-group">
+            <div className="qsl-toy-group">
+              <span className="qsl-eyebrow">BOB&apos;S FILTER</span>
+              <div className="qsl-pill-group" role="group" aria-label="Bob measurement filter">
                 <button
                   type="button"
                   className={`qsl-pill ${bobBasis === '+' ? 'active' : ''}`}
@@ -167,8 +231,9 @@ export default function QuantumStateLab({
                     setBobBasis('+')
                     setTrialOutcomes([])
                   }}
+                  aria-pressed={bobBasis === '+'}
                 >
-                  Z (+) Rectilinear (0° / 90°)
+                  + Straight (0° / 90°)
                 </button>
                 <button
                   type="button"
@@ -177,305 +242,441 @@ export default function QuantumStateLab({
                     setBobBasis('×')
                     setTrialOutcomes([])
                   }}
+                  aria-pressed={bobBasis === '×'}
                 >
-                  X (×) Diagonal (+45° / −45°)
+                  × Diagonal (+45° / −45°)
                 </button>
               </div>
             </div>
 
             <div className="qsl-trial-actions">
-              <button type="button" className="qsl-btn-primary" onClick={() => runSingleQubitTrial(1)}>
-                MEASURE 1 PHOTON
+              <button
+                type="button"
+                className="qsl-btn-primary"
+                onClick={() => runSingleQubitTrial(1)}
+              >
+                Fire 1 Shot
               </button>
-              <button type="button" className="qsl-btn-secondary" onClick={() => runSingleQubitTrial(20)}>
-                MEASURE 20 SHOTS
+              <button
+                type="button"
+                className="qsl-btn-secondary"
+                onClick={() => runSingleQubitTrial(20)}
+              >
+                Fire 20 Shots
               </button>
+            </div>
+
+            <div className="qsl-toy-takeaway" aria-live="polite">
+              <p className={`qsl-takeaway-line ${basisMatches ? 'is-match' : 'is-mismatch'}`}>
+                {basisMatches
+                  ? 'Same filter → 100% match every time.'
+                  : 'Different filter → pure 50/50 coin flip!'}
+              </p>
+              <p className="qsl-muted">
+                {basisMatches
+                  ? `Bob aligns his ${bobBasis} filter with Alice's ${selectedState.angle} photon and always reads bit ${selectedState.bit}.`
+                  : `Alice's ${selectedState.angle} photon hits Bob's ${bobBasis} filter at 45°, collapsing randomly to 0 or 1.`}
+              </p>
+
+              {trialOutcomes.length > 0 && (
+                <div className="qsl-dot-burst-wrap" key={shotBatchId}>
+                  <div
+                    className="qsl-dot-burst"
+                    aria-label={`${trialOutcomes.length} measured shots: ${zeroCount} zeros and ${oneCount} ones`}
+                  >
+                    {trialOutcomes.map((bit, idx) => (
+                      <span
+                        key={idx}
+                        className={`qsl-burst-dot ${bit === 0 ? 'is-zero' : 'is-one'}`}
+                        style={{ animationDelay: `${idx * 18}ms` }}
+                        title={`Shot ${idx + 1}: bit ${bit}`}
+                      >
+                        {bit === 0 ? '●' : '○'}
+                      </span>
+                    ))}
+                  </div>
+                  <div className="qsl-shot-summary">
+                    <span>
+                      <strong className="accent-cyan">● 0s:</strong> {zeroCount}
+                    </span>
+                    <span>
+                      <strong>○ 1s:</strong> {oneCount}
+                    </span>
+                    <code>{trialOutcomes.join('')}</code>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 
           <div className="qsl-sandbox-right">
             <div className="qsl-reticle-box">
-              <svg viewBox="0 0 220 220" className="qsl-reticle-svg" aria-label="Polarization analyzer reticle">
-                <circle cx="110" cy="110" r="88" fill="none" stroke="currentColor" strokeOpacity="0.18" strokeDasharray="3 4" />
-                <circle cx="110" cy="110" r="52" fill="none" stroke="currentColor" strokeOpacity="0.12" />
-                {/* Bob's analyzer axes */}
-                <g transform={bobBasis === '×' ? 'rotate(45 110 110)' : undefined} opacity="0.45">
-                  <line x1="22" y1="110" x2="198" y2="110" stroke="#e2a856" strokeWidth="1.5" strokeDasharray="4 4" />
-                  <line x1="110" y1="22" x2="110" y2="198" stroke="#e2a856" strokeWidth="1.5" strokeDasharray="4 4" />
-                </g>
-                {/* Alice's prepared photon polarization vector */}
-                <g transform={`rotate(${-((selectedState.radians * 180) / Math.PI)} 110 110)`}>
-                  <line x1="36" y1="110" x2="184" y2="110" stroke="#8fd3f4" strokeWidth="3.2" strokeLinecap="round" />
-                  <circle cx="36" cy="110" r="4.5" fill="#8fd3f4" />
-                  <circle cx="184" cy="110" r="4.5" fill="#8fd3f4" />
-                </g>
-                <circle cx="110" cy="110" r="5" fill="#efe7dc" />
-              </svg>
+              <button
+                type="button"
+                className="qsl-dial-btn"
+                onClick={cycleAliceAngle}
+                aria-label={`Interactive polarization dial. Current state ${selectedState.id} (${selectedState.angle}). Click to cycle Alice's angle.`}
+              >
+                <svg
+                  viewBox="0 0 260 260"
+                  className="qsl-reticle-svg"
+                  aria-hidden="true"
+                >
+                  {/* Open scientific reticle rings */}
+                  <circle
+                    cx="130"
+                    cy="130"
+                    r="102"
+                    fill="none"
+                    stroke="#6E655E"
+                    strokeOpacity="0.4"
+                    strokeDasharray="3 5"
+                  />
+                  <circle
+                    cx="130"
+                    cy="130"
+                    r="62"
+                    fill="none"
+                    stroke="#3A3330"
+                    strokeOpacity="0.7"
+                  />
 
-              <div className="qsl-reticle-readout">
-                <div className={`qsl-match-badge ${basisMatches ? 'is-match' : 'is-mismatch'}`}>
-                  {basisMatches
-                    ? `BASES MATCH (${bobBasis === '+' ? 'Z' : 'X'}) — DETERMINISTIC BIT ${selectedState.bit}`
-                    : 'BASES MISMATCH — 50% BIT 0 / 50% BIT 1'}
-                </div>
-                <p className="qsl-muted">
-                  {basisMatches
-                    ? `Bob aligns his analyzer with Alice's ${selectedState.basis === '+' ? 'Z (+)' : 'X (×)'} basis, recovering bit ${selectedState.bit} with 100% certainty in the ideal noiseless model.`
-                    : `Alice's ${selectedState.angle} photon projects equally onto Bob's mutually unbiased ${bobBasis === '+' ? 'Z (+)' : 'X (×)'} axes, producing a random bit.`}
-                </p>
-                {trialOutcomes.length > 0 && (
-                  <div className="qsl-shot-summary">
-                    <span>SHOTS: {trialOutcomes.length}</span>
-                    <span>BIT 0: {zeroCount}</span>
-                    <span>BIT 1: {oneCount}</span>
-                    <code>{trialOutcomes.join('')}</code>
-                  </div>
-                )}
-              </div>
+                  {/* Subtle angle tick labels */}
+                  <text x="238" y="134" textAnchor="start" className="qsl-dial-label">
+                    0°
+                  </text>
+                  <text x="130" y="18" textAnchor="middle" className="qsl-dial-label">
+                    90°
+                  </text>
+                  <text x="210" y="54" textAnchor="start" className="qsl-dial-label">
+                    +45°
+                  </text>
+                  <text x="210" y="214" textAnchor="start" className="qsl-dial-label">
+                    −45°
+                  </text>
+
+                  {/* Bob's analyzer axes (smoothly rotated) */}
+                  <g
+                    className="qsl-dial-rot"
+                    style={{ transform: `rotate(${bobBasis === '×' ? 45 : 0}deg)` }}
+                  >
+                    <line
+                      x1="28"
+                      y1="130"
+                      x2="232"
+                      y2="130"
+                      stroke="#A69C93"
+                      strokeWidth="1.5"
+                      strokeDasharray="5 5"
+                      strokeOpacity="0.65"
+                    />
+                    <line
+                      x1="130"
+                      y1="28"
+                      x2="130"
+                      y2="232"
+                      stroke="#A69C93"
+                      strokeWidth="1.5"
+                      strokeDasharray="5 5"
+                      strokeOpacity="0.65"
+                    />
+                  </g>
+
+                  {/* Alice's prepared photon polarization vector (smoothly rotated) */}
+                  <g
+                    className="qsl-dial-rot"
+                    style={{ transform: `rotate(${aliceAngleDeg}deg)` }}
+                  >
+                    <line
+                      x1="44"
+                      y1="130"
+                      x2="216"
+                      y2="130"
+                      stroke="#78B7C2"
+                      strokeWidth="3.5"
+                      strokeLinecap="round"
+                    />
+                    <circle cx="44" cy="130" r="5.5" fill="#78B7C2" />
+                    <circle cx="216" cy="130" r="5.5" fill="#78B7C2" />
+                  </g>
+
+                  <circle cx="130" cy="130" r="6" fill="#E6DFD5" />
+                </svg>
+              </button>
+              <span className="qsl-dial-caption">
+                Click dial to spin Alice&apos;s angle · <strong>{selectedState.id}</strong> (
+                {selectedState.angle}) vs Bob <strong>{bobBasis}</strong>
+              </span>
             </div>
           </div>
         </div>
 
-        {/* PART 2: FULL BB84 CHANNEL EXPERIMENT CONTROLS */}
+        {/* PART 2: 1-CLICK SCENARIO PILLS & COLLAPSIBLE ADVANCED CONTROLS */}
         <div className="qsl-control-deck">
-          <div className="qsl-control-row">
-            <label className="qsl-field">
-              <span>SIGNALS PREPARED</span>
-              <select
-                value={photonCount}
-                onChange={e => onPhotonCountChange(Number(e.target.value))}
-              >
-                <option value={16}>16 photons (quick inspect)</option>
-                <option value={32}>32 photons</option>
-                <option value={64}>64 photons (balanced)</option>
-                <option value={128}>128 photons (tighter QBER)</option>
-              </select>
-            </label>
-
-            <label className="qsl-field">
-              <span>CHANNEL MODE</span>
-              <select
-                value={attackMode}
-                onChange={e => onAttackModeChange(e.target.value as AttackMode)}
-              >
-                <option value="none">Clean Quantum Channel (No Eve)</option>
-                <option value="intercept-resend">Eve: Intercept &amp; Resend (~25% expected QBER)</option>
-                <option value="partial-intercept">Eve: 50% Partial Intercept (~12.5% expected QBER)</option>
-              </select>
-            </label>
-
-            <label className="qsl-field">
-              <span>SIMULATED FIBER NOISE</span>
-              <select
-                value={channelNoiseRate}
-                onChange={e => onNoiseChange(Number(e.target.value))}
-              >
-                <option value={0}>0% (ideal noiseless)</option>
-                <option value={0.02}>2% (low optical noise)</option>
-                <option value={0.05}>5% (elevated noise)</option>
-              </select>
-            </label>
-
-            <label className="qsl-field">
-              <span>REPRODUCIBILITY</span>
-              <select
-                value={useFixedSeed ? 'seeded' : 'random'}
-                onChange={e => onUseFixedSeedChange(e.target.value === 'seeded')}
-              >
-                <option value="seeded">Deterministic Seed (#{seedInput})</option>
-                <option value="random">Randomized Run</option>
-              </select>
-            </label>
+          <div className="qsl-channel-intro">
+            <p className="qsl-eyebrow">
+              02 // LIVE QUANTUM CHANNEL{result ? ` · RUN #${result.runId}` : ''}
+            </p>
+            <h3 className="qsl-toy-title">Try a scenario with one click.</h3>
           </div>
 
-          <div className="qsl-action-row">
-            <button type="button" className="qsl-btn-primary simulate-top" onClick={onRun}>
-              {result ? '↻ RERUN BB84 EXPERIMENT' : '▶ RUN BB84 EXPERIMENT'}
-            </button>
+          <div className="qsl-scenario-bar" role="group" aria-label="One-click channel scenarios">
             <button
               type="button"
-              className={`qsl-btn-eve eve-toggle ${eveEnabled ? 'active' : ''}`}
-              onClick={onToggleEve}
+              className={`qsl-scenario-pill ${isCleanScenario ? 'is-clean-active' : ''}`}
+              onClick={() => triggerScenario('none', 0)}
+              aria-pressed={isCleanScenario}
             >
-              {eveEnabled ? 'EVE: ACTIVE (INTERCEPT-RESEND)' : 'EVE: OFF (CLEAN CHANNEL)'}
+              Clean Line (No Spy)
             </button>
-            <button type="button" className="qsl-btn-secondary" onClick={onTogglePause}>
-              {paused ? '▶ RESUME STREAM' : '⏸ PAUSE STREAM'}
+
+            <button
+              type="button"
+              className={`qsl-scenario-pill eve-toggle ${eveEnabled ? 'is-eve-active active' : ''}`}
+              onClick={onToggleEve}
+              aria-pressed={eveEnabled}
+            >
+              Add Spy (Eve Listens)
             </button>
-            <button type="button" className="qsl-btn-secondary" onClick={onReset}>
-              ✕ RESET
+
+            <button
+              type="button"
+              className={`qsl-scenario-pill ${isNoisyScenario ? 'is-noise-active' : ''}`}
+              onClick={() => triggerScenario('none', 0.05)}
+              aria-pressed={isNoisyScenario}
+            >
+              Noisy Fiber (5% Noise)
             </button>
-            {useFixedSeed && (
-              <label className="qsl-seed-inline">
-                <span>SEED</span>
-                <input
-                  type="number"
-                  value={seedInput}
-                  onChange={e => onSeedChange(Number(e.target.value) || 2026)}
-                  aria-label="Deterministic simulation seed"
-                />
-              </label>
-            )}
+
+            <span className="qsl-bar-spacer" aria-hidden="true" />
+
+            <button type="button" className="qsl-btn-primary simulate-top" onClick={onRun}>
+              Send New Pulses ↻
+            </button>
+
+            <button
+              type="button"
+              className={`qsl-btn-ghost ${showAdvanced ? 'is-open' : ''}`}
+              onClick={() => setShowAdvanced(prev => !prev)}
+              aria-expanded={showAdvanced}
+              aria-controls="qsl-advanced-controls"
+            >
+              Advanced controls {showAdvanced ? '▴' : '▾'}
+            </button>
           </div>
+
+          {showAdvanced && (
+            <div id="qsl-advanced-controls" className="qsl-advanced-drawer">
+              <div className="qsl-control-row">
+                <label className="qsl-field">
+                  <span>SIGNALS PREPARED</span>
+                  <select
+                    value={photonCount}
+                    onChange={e => onPhotonCountChange(Number(e.target.value))}
+                  >
+                    <option value={16}>16 photons (quick inspect)</option>
+                    <option value={32}>32 photons</option>
+                    <option value={64}>64 photons (balanced)</option>
+                    <option value={128}>128 photons (tighter QBER)</option>
+                  </select>
+                </label>
+
+                <label className="qsl-field">
+                  <span>CHANNEL MODE</span>
+                  <select
+                    value={attackMode}
+                    onChange={e => onAttackModeChange(e.target.value as AttackMode)}
+                  >
+                    <option value="none">Clean Quantum Channel (No Eve)</option>
+                    <option value="intercept-resend">
+                      Eve: Intercept &amp; Resend (~25% expected QBER)
+                    </option>
+                    <option value="partial-intercept">
+                      Eve: 50% Partial Intercept (~12.5% expected QBER)
+                    </option>
+                  </select>
+                </label>
+
+                <label className="qsl-field">
+                  <span>SIMULATED FIBER NOISE</span>
+                  <select
+                    value={channelNoiseRate}
+                    onChange={e => onNoiseChange(Number(e.target.value))}
+                  >
+                    <option value={0}>0% (ideal noiseless)</option>
+                    <option value={0.02}>2% (low optical noise)</option>
+                    <option value={0.05}>5% (elevated noise)</option>
+                  </select>
+                </label>
+
+                <label className="qsl-field">
+                  <span>REPRODUCIBILITY</span>
+                  <select
+                    value={useFixedSeed ? 'seeded' : 'random'}
+                    onChange={e => onUseFixedSeedChange(e.target.value === 'seeded')}
+                  >
+                    <option value="random">Randomized Run</option>
+                    <option value="seeded">Deterministic Seed (#{seedInput})</option>
+                  </select>
+                </label>
+              </div>
+
+              <div className="qsl-action-row">
+                <button type="button" className="qsl-btn-secondary" onClick={onTogglePause}>
+                  {paused ? '▶ Resume Stream' : '⏸ Pause Stream'}
+                </button>
+                <button type="button" className="qsl-btn-secondary" onClick={onReset}>
+                  ✕ Reset
+                </button>
+                {useFixedSeed && (
+                  <label className="qsl-seed-inline">
+                    <span>SEED</span>
+                    <input
+                      type="number"
+                      value={seedInput}
+                      onChange={e => onSeedChange(Number(e.target.value) || 2026)}
+                      aria-label="Deterministic simulation seed"
+                    />
+                  </label>
+                )}
+              </div>
+            </div>
+          )}
 
           {settingsDirty && (
             <div className="stale-banner qsl-stale-banner" role="status">
-              Settings changed — previous run preserved below. Click <strong>RERUN BB84 EXPERIMENT</strong> to apply.
+              Settings changed — click <strong>Send New Pulses ↻</strong> to apply to the beam.
             </div>
           )}
         </div>
 
-        {/* LIVE CHANNEL TRANSMISSION VISUALIZER + REAL RESULTS PANEL */}
+        {/* PART 3: GIANT OPEN TYPOGRAPHIC VERDICT + OPEN LIGHT-BEAM CHANNEL */}
         {result ? (
           <>
-            <div className="qsl-live-grid">
-              {/* Animated 12-Photon Channel Stream */}
-              <div className="qsl-channel-panel">
-                <div className="qsl-panel-head">
-                  <div>
-                    <p className="qsl-eyebrow">SIMULATED QUANTUM CHANNEL · RUN #{result.runId}</p>
-                    <h3>Alice → {result.eveEnabled ? 'Eve (Intercept) → ' : ''}Bob Transmission Stream</h3>
-                  </div>
-                  <span className={`qsl-status-pill ${result.securityStatus === 'DISTURBANCE_DETECTED' ? 'is-alert' : 'is-safe'}`}>
+            {/* Giant Open Typographic Verdict & Metrics Strip */}
+            <div className="qsl-results-panel" aria-live="polite">
+              <div className="qsl-qber-hero">
+                <strong className={`qsl-qber-big ${isAlert ? 'is-alert' : 'is-safe'}`}>
+                  {result.qber.toFixed(1)}%
+                </strong>
+                <div className="qsl-verdict-copy">
+                  <span className={`qsl-verdict-kicker ${isAlert ? 'is-alert' : 'is-safe'}`}>
                     {securityHeadline(result.securityStatus)}
                   </span>
+                  <h3 className="qsl-verdict-headline">
+                    {isAlert
+                      ? 'Spy alert — error rate spiked above 15%!'
+                      : 'Looks safe — errors are below 15%.'}
+                  </h3>
+                  <p className="qsl-honesty-note">
+                    {securityExplanation(result.securityStatus)} In idealized full interception,
+                    expected QBER is <strong>25%</strong> (finite runs vary; QBER signals
+                    disturbance rather than proving intent).
+                  </p>
                 </div>
+              </div>
 
-                <div className="qsl-stream-rail" role="list" aria-label="First 12 simulated photons">
+              <dl className="qsl-metrics-dl">
+                <div>
+                  <dd>{result.photons.length}</dd>
+                  <dt>sent</dt>
+                </div>
+                <div>
+                  <dd>{result.siftedKey.length}</dd>
+                  <dt>matched</dt>
+                </div>
+                <div>
+                  <dd>{result.sampleIndices.length}</dd>
+                  <dt>checked</dt>
+                </div>
+                <div>
+                  <dd className={result.errors > 0 ? 'accent-red' : 'accent-cyan'}>
+                    {result.errors}
+                  </dd>
+                  <dt>errors</dt>
+                </div>
+                <div>
+                  <dd className="accent-cyan">{result.remainingAliceKey.length}</dd>
+                  <dt>private bits</dt>
+                </div>
+              </dl>
+            </div>
+
+            {/* Open Flowing Light-Beam Channel */}
+            <div className="qsl-channel-panel">
+              <div className="qsl-beam-endpoints">
+                <span className="qsl-endpoint is-alice">ALICE</span>
+                {result.eveEnabled ? (
+                  <span className="qsl-endpoint is-eve">
+                    <i className="qsl-eve-dot" aria-hidden="true" />
+                    EVE INTERCEPTING
+                  </span>
+                ) : (
+                  <span className="qsl-endpoint is-clear">DIRECT QUANTUM BEAM</span>
+                )}
+                <span className="qsl-endpoint is-bob">BOB</span>
+              </div>
+
+              <div className="qsl-beam-stage">
+                <div
+                  className={`qsl-beam-line ${result.eveEnabled ? 'has-eve' : ''}`}
+                  aria-hidden="true"
+                />
+                <div
+                  className="qsl-stream-rail"
+                  role="group"
+                  aria-label="First 12 simulated photons along the quantum beam"
+                >
                   {result.photons.slice(0, 12).map((p, idx) => {
                     const isSelected = displayedPhoton?.id === p.id
                     const isPulse = !paused && idx === activeWaveIdx
+                    const stateClass = p.error
+                      ? 'is-error'
+                      : p.matched
+                        ? 'is-kept'
+                        : 'is-discarded'
                     return (
-                      <button
-                        key={p.id}
-                        type="button"
-                        role="listitem"
-                        className={`qsl-photon-node ${p.error ? 'is-error' : p.matched ? 'is-kept' : 'is-discarded'} ${isSelected ? 'is-selected' : ''} ${isPulse ? 'is-pulse' : ''}`}
-                        onClick={() => setSelectedPhotonId(p.id)}
-                      >
+                      <div key={p.id} className="qsl-photon-slot">
+                        <button
+                          type="button"
+                          className={`qsl-photon-node ${stateClass} ${isSelected ? 'is-selected' : ''} ${isPulse ? 'is-pulse' : ''}`}
+                          onClick={() => setSelectedPhotonId(p.id)}
+                          aria-pressed={isSelected}
+                          aria-label={`Photon #${p.id}: ${p.error ? 'bit error' : p.matched ? `kept bit ${p.bobBit}` : 'discarded mismatch'}`}
+                        >
+                          <span className="qsl-node-sym">
+                            {photonSymbol(p.aliceBit, p.aliceBasis)}
+                          </span>
+                        </button>
                         <span className="qsl-node-id">#{p.id}</span>
-                        <span className="qsl-node-sym">{photonSymbol(p.aliceBit, p.aliceBasis)}</span>
-                        <span className="qsl-node-meta">
-                          A:{p.aliceBasis === '+' ? 'Z' : 'X'} · B:{p.bobBasis === '+' ? 'Z' : 'X'}
-                        </span>
-                        <span className="qsl-node-tag">
-                          {p.error ? 'ERR' : p.matched ? `KEY ${p.bobBit}` : 'DROP'}
-                        </span>
-                      </button>
+                      </div>
                     )
                   })}
                 </div>
-
-                {displayedPhoton && (
-                  <div className="qsl-photon-inspect">
-                    <div className="photon-intelligence-title">
-                      <h3>Photon #{displayedPhoton.id}</h3>
-                      <span className={`qsl-tag ${displayedPhoton.error ? 'is-error' : displayedPhoton.matched ? 'is-kept' : ''}`}>
-                        {displayedPhoton.error
-                          ? 'MATCHED BASIS · BIT ERROR'
-                          : displayedPhoton.matched
-                            ? 'MATCHED BASIS · RETAINED'
-                            : 'MISMATCHED BASIS · DISCARDED'}
-                      </span>
-                    </div>
-                    <div className="qsl-inspect-steps">
-                      <div>
-                        <span>1. ALICE PREPARED</span>
-                        <strong>
-                          Bit {displayedPhoton.aliceBit} · {displayedPhoton.aliceBasis === '+' ? 'Z (+)' : 'X (×)'} ·{' '}
-                          {photonSymbol(displayedPhoton.aliceBit, displayedPhoton.aliceBasis)}
-                        </strong>
-                      </div>
-                      <div>
-                        <span>2. EVE INTERCEPTION</span>
-                        <strong>
-                          {displayedPhoton.eveBasis
-                            ? `Measured in ${displayedPhoton.eveBasis === '+' ? 'Z (+)' : 'X (×)'} → bit ${displayedPhoton.eveBit}`
-                            : 'None (direct optical path)'}
-                        </strong>
-                      </div>
-                      <div>
-                        <span>3. BOB MEASURED</span>
-                        <strong>
-                          Basis {displayedPhoton.bobBasis === '+' ? 'Z (+)' : 'X (×)'} → Bit {displayedPhoton.bobBit}
-                        </strong>
-                      </div>
-                      <div>
-                        <span>4. SIFTING OUTCOME</span>
-                        <strong>
-                          {displayedPhoton.matched
-                            ? displayedPhoton.error
-                              ? 'Bases matched, but bit flipped!'
-                              : 'Bases matched — bit kept in sifted key'
-                            : 'Bases differed — discarded publicly'}
-                        </strong>
-                      </div>
-                    </div>
-                  </div>
-                )}
               </div>
 
-              {/* Real Computed Results Panel */}
-              <div className="qsl-results-panel">
-                <p className="qsl-eyebrow">
-                  LIVE SIMULATION METRICS · {result.seedUsed !== null ? `SEED #${result.seedUsed}` : 'RANDOMIZED'}
-                </p>
-                <div className="qsl-qber-hero">
-                  <span>OBSERVED SAMPLE QBER</span>
-                  <strong className={result.qber >= 11 ? 'is-alert' : 'is-safe'}>
-                    {result.qber.toFixed(1)}%
-                  </strong>
+              {displayedPhoton && (
+                <div className="qsl-photon-inspect" aria-live="polite">
+                  <div className="photon-intelligence-title">
+                    <h3>Photon #{displayedPhoton.id}</h3>
+                    <span
+                      className={`qsl-tag ${displayedPhoton.error ? 'is-error' : displayedPhoton.matched ? 'is-kept' : ''}`}
+                    >
+                      {displayedPhoton.error
+                        ? 'BIT ERROR'
+                        : displayedPhoton.matched
+                          ? 'KEPT FOR KEY'
+                          : 'DISCARDED'}
+                    </span>
+                  </div>
+                  <p className="qsl-photon-story">{describePhotonStory(displayedPhoton)}</p>
                 </div>
-
-                <dl className="qsl-metrics-dl">
-                  <div>
-                    <dt>Signals Prepared</dt>
-                    <dd>{result.photons.length}</dd>
-                  </div>
-                  <div>
-                    <dt>Detections</dt>
-                    <dd>{result.detectedPhotons}</dd>
-                  </div>
-                  <div>
-                    <dt>Matching Bases</dt>
-                    <dd>{result.siftedKey.length}</dd>
-                  </div>
-                  <div>
-                    <dt>Discarded Events</dt>
-                    <dd>{result.photons.length - result.siftedKey.length}</dd>
-                  </div>
-                  <div>
-                    <dt>Sifted-Key Length</dt>
-                    <dd>{result.siftedKey.length} bits</dd>
-                  </div>
-                  <div>
-                    <dt>Disclosed Sample Size</dt>
-                    <dd>{result.sampleIndices.length} bits</dd>
-                  </div>
-                  <div>
-                    <dt>Errors in Sample</dt>
-                    <dd>{result.sampleErrors}</dd>
-                  </div>
-                  <div>
-                    <dt>Retained Private Bits</dt>
-                    <dd>{result.remainingAliceKey.length} bits</dd>
-                  </div>
-                  <div>
-                    <dt>Session Status</dt>
-                    <dd>{result.securityStatus === 'DISTURBANCE_DETECTED' ? 'ABORTED (HIGH QBER)' : 'KEY CANDIDATE READY'}</dd>
-                  </div>
-                </dl>
-
-                <p className="qsl-honesty-note">
-                  {securityExplanation(result.securityStatus)} Note: In the idealized random-basis intercept-and-resend model,
-                  expected QBER is <strong>25%</strong>, though finite runs vary. QBER signals disturbance
-                  rather than proving an attacker, and 25% is not a universal real-world threshold.
-                </p>
-              </div>
+              )}
             </div>
 
-            {/* DEEP-DIVE INSTRUMENT TABS */}
+            {/* PART 4: CLEAN BORDERLESS PILL NAVIGATION FOR THE 8 DEEP-DIVE TOOLS */}
             <div className="qsl-modules">
+              <p className="qsl-eyebrow">03 // DEEP-DIVE INSTRUMENTS</p>
               <div className="qsl-tab-bar" role="tablist" aria-label="Scientific modules">
                 <button
                   type="button"
@@ -511,7 +712,7 @@ export default function QuantumStateLab({
                   className={`qsl-tab ${activeTab === 'telemetry' ? 'active' : ''}`}
                   onClick={() => setActiveTab('telemetry')}
                 >
-                  03 // THREAT TELEMETRY (8,000 ROWS)
+                  03 // THREAT LAB (SIMULATED KAGGLE)
                 </button>
                 <button
                   type="button"
@@ -539,6 +740,15 @@ export default function QuantumStateLab({
                   onClick={() => setActiveTab('colab')}
                 >
                   06 // GOOGLE COLAB
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'ibm-hardware'}
+                  className={`qsl-tab ${activeTab === 'ibm-hardware' ? 'active' : ''}`}
+                  onClick={() => setActiveTab('ibm-hardware')}
+                >
+                  07 // IBM HARDWARE
                 </button>
               </div>
 
@@ -612,7 +822,11 @@ export default function QuantumStateLab({
                               <td>{p.aliceBit}</td>
                               <td>{p.aliceBasis === '+' ? 'Z (+)' : 'X (×)'}</td>
                               <td>{photonSymbol(p.aliceBit, p.aliceBasis)}</td>
-                              <td>{p.eveBasis ? `${p.eveBasis === '+' ? 'Z' : 'X'}→${p.eveBit}` : '—'}</td>
+                              <td>
+                                {p.eveBasis
+                                  ? `${p.eveBasis === '+' ? 'Z' : 'X'}→${p.eveBit}`
+                                  : '—'}
+                              </td>
                               <td>{p.bobBasis === '+' ? 'Z (+)' : 'X (×)'}</td>
                               <td>{p.bobBit}</td>
                               <td>{p.error ? 'ERROR' : p.matched ? 'SIFTED' : 'DISCARDED'}</td>
@@ -628,23 +842,31 @@ export default function QuantumStateLab({
                         className="qsl-btn-secondary"
                         onClick={() => setShowAllRows(prev => !prev)}
                       >
-                        {showAllRows ? 'SHOW FIRST 12 ROWS' : `SHOW ALL ${result.photons.length} PHOTONS`}
+                        {showAllRows
+                          ? 'Show First 12 Rows'
+                          : `Show All ${result.photons.length} Photons`}
                       </button>
                     )}
                   </div>
                 )}
 
-                {activeTab === 'distillation' && <ErrorCorrectionLab result={result} />}
+                {activeTab === 'distillation' && (
+                  <ErrorCorrectionLab key={result.runId} result={result} />
+                )}
                 {activeTab === 'telemetry' && <ThreatDetectorLab />}
                 {activeTab === 'montecarlo' && <ValidationLab result={result} />}
                 {activeTab === 'reference' && <ProjectInfo />}
                 {activeTab === 'colab' && <ColabBridgeLab result={result} />}
+                {activeTab === 'ibm-hardware' && <IbmHardwareLab />}
               </div>
             </div>
           </>
         ) : (
           <div className="qsl-empty-state">
-            <p>Channel reset. Click <strong>RUN BB84 EXPERIMENT</strong> above to generate a fresh photon transmission.</p>
+            <p>
+              Channel reset. Click <strong>Send New Pulses ↻</strong> or pick a scenario above to
+              fire a fresh photon beam.
+            </p>
           </div>
         )}
       </div>

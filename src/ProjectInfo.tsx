@@ -29,7 +29,7 @@ const architecture = [
     number: '05',
     title: 'Multi-Feature Threat Classification',
     description:
-      'A client-side Gaussian Naive Bayes classifier trained on 8,000 QKD sessions catches stealthy low-QBER attacks via entropy and detection-rate telemetry.'
+      'A client-side Gaussian Naive Bayes classifier trained on the simulated 8,000-row Kaggle QKD dataset catches stealthy low-QBER attacks via entropy and detection-rate telemetry.'
   }
 ]
 
@@ -65,7 +65,7 @@ export default function ProjectInfo() {
           <span>Vite</span>
           <span>Three.js &amp; React Three Fiber</span>
           <span>Web Crypto API</span>
-          <span>Gaussian Naive Bayes (Kaggle QKD Dataset)</span>
+          <span>Gaussian Naive Bayes (Simulated Kaggle QKD Dataset)</span>
         </div>
       </div>
 
@@ -81,7 +81,7 @@ export default function ProjectInfo() {
           </li>
           <li>
             The 8-class Gaussian Naive Bayes threat classifier evaluates 5 statistical telemetry features learned from
-            the supplied {QKD_MODEL_DATA.profile.rows.toLocaleString()}-row Kaggle dataset (<code>{QKD_MODEL_DATA.source.file}</code>) with{' '}
+            the supplied simulated {QKD_MODEL_DATA.profile.rows.toLocaleString()}-row Kaggle dataset (<code>{QKD_MODEL_DATA.source.file}</code>) with{' '}
             {(QKD_MODEL_DATA.metrics.accuracy * 100).toFixed(2)}% held-out test accuracy on {QKD_MODEL_DATA.model.testRows.toLocaleString()} unseen rows.
           </li>
         </ul>

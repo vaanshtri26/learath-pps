@@ -9,6 +9,7 @@ export type SecurityStatus =
 export type AttackMode =
   | 'none'
   | 'intercept-resend'
+  | 'partial-intercept'
   | 'pns'
   | 'rng-bias'
   | 'detector-blinding'
@@ -235,7 +236,8 @@ export function simulateBB84(
     ?? (opts.eveEnabled ? 'intercept-resend' : 'none')
   const eveEnabled = attackMode !== 'none' || Boolean(opts.eveEnabled)
   const channelNoiseRate = Math.max(0, Math.min(0.25, opts.channelNoiseRate ?? 0))
-  const eveInterceptionRate = Math.max(0, Math.min(1, opts.eveInterceptionRate ?? 1))
+  const defaultInterceptionRate = attackMode === 'partial-intercept' ? 0.5 : 1
+  const eveInterceptionRate = Math.max(0, Math.min(1, opts.eveInterceptionRate ?? defaultInterceptionRate))
   const useWebCrypto = Boolean(opts.useWebCrypto)
   const seedUsed = opts.seed !== undefined && opts.seed !== null && Number.isFinite(opts.seed)
     ? Math.trunc(opts.seed)
@@ -266,7 +268,7 @@ export function simulateBB84(
     let eveDisturbed = false
 
     const interceptsThisPhoton =
-      attackMode === 'intercept-resend'
+      (attackMode === 'intercept-resend' || attackMode === 'partial-intercept')
       && rng() < eveInterceptionRate
 
     if (interceptsThisPhoton) {
@@ -340,11 +342,12 @@ export function simulateBB84(
     ? shannonBinaryEntropy(bobKey)
     : 0
 
-  const expectedQber = attackMode === 'intercept-resend'
+  const isInterceptMode = attackMode === 'intercept-resend' || attackMode === 'partial-intercept'
+  const expectedQber = isInterceptMode
     ? Math.round((0.25 * eveInterceptionRate + channelNoiseRate * (1 - 0.5 * eveInterceptionRate)) * 1000) / 10
     : Math.round(channelNoiseRate * 1000) / 10
 
-  const interceptActive = attackMode === 'intercept-resend' || (opts.eveEnabled === true && attackMode === 'none')
+  const interceptActive = isInterceptMode || (opts.eveEnabled === true && attackMode === 'none')
   const securityStatus = assessSecurity(interceptActive, siftedKey.length, qber)
 
   return {

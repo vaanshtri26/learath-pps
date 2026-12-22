@@ -1,17 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <defs>
-    <linearGradient id="qsGrad" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#a6f2ff" />
-      <stop offset="100%" stop-color="#35a8dc" />
-    </linearGradient>
-  </defs>
-  <rect width="64" height="64" rx="16" fill="#06101f" />
+  <rect width="64" height="64" rx="12" fill="#141110" />
   <path
     d="M32 8L52 16V31C52 43.5 43.4 53.2 32 57C20.6 53.2 12 43.5 12 31V16L32 8Z"
-    fill="rgba(53,168,220,0.16)"
-    stroke="url(#qsGrad)"
-    stroke-width="3"
+    fill="#1B1715"
+    stroke="#E6DFD5"
+    stroke-width="2.8"
   />
-  <circle cx="32" cy="31" r="9" fill="none" stroke="#65e6ff" stroke-width="3" />
-  <path d="M37 36L43 42" stroke="#65e6ff" stroke-width="3.2" stroke-linecap="round" />
+  <circle cx="32" cy="31" r="9" fill="none" stroke="#78B7C2" stroke-width="3" />
+  <path d="M37 36L43 42" stroke="#78B7C2" stroke-width="3.2" stroke-linecap="round" />
 </svg>

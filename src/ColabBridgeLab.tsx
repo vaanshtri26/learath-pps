@@ -1,8 +1,10 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { SimulationResult } from './bb84'
 
 const COLAB_NOTEBOOK_URL =
   'https://colab.research.google.com/github/vaanshtri26/learath-pps/blob/main/Q-SHIELD_Colab_Notebook.ipynb'
+
+const FETCH_TIMEOUT_MS = 12000
 
 interface HealthResponse {
   status: string
@@ -21,6 +23,79 @@ interface PredictResponse {
   rf_top3: Array<{ label: string; prob: number }>
 }
 
+function sanitizeBridgeBaseUrl(raw: string): { ok: true; baseUrl: string } | { ok: false; error: string } {
+  const trimmed = raw.trim()
+  if (!trimmed) {
+    return {
+      ok: false,
+      error: 'Paste the https://...trycloudflare.com URL printed by the Colab notebook first.'
+    }
+  }
+  let parsed: URL
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    return {
+      ok: false,
+      error: 'Invalid URL format. Enter a full https:// tunnel URL (or http://localhost for local testing).'
+    }
+  }
+  const isHttps = parsed.protocol === 'https:'
+  const isLocalHttp =
+    parsed.protocol === 'http:' &&
+    (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+  if (!isHttps && !isLocalHttp) {
+    return {
+      ok: false,
+      error: 'Only https:// URLs (or http://localhost / http://127.0.0.1) are permitted for the Colab bridge.'
+    }
+  }
+  const cleanPath = parsed.pathname.replace(/\/+$/, '')
+  return { ok: true, baseUrl: `${parsed.origin}${cleanPath}` }
+}
+
+function isValidHealthResponse(data: unknown): data is HealthResponse {
+  if (!data || typeof data !== 'object') return false
+  const d = data as Record<string, unknown>
+  return (
+    typeof d.status === 'string' &&
+    typeof d.runtime === 'string' &&
+    typeof d.dataset_rows === 'number' &&
+    Number.isFinite(d.dataset_rows) &&
+    typeof d.gnb_accuracy === 'number' &&
+    Number.isFinite(d.gnb_accuracy) &&
+    typeof d.rf_accuracy === 'number' &&
+    Number.isFinite(d.rf_accuracy)
+  )
+}
+
+function isValidTop3(arr: unknown): arr is Array<{ label: string; prob: number }> {
+  if (!Array.isArray(arr)) return false
+  return arr.every(
+    item =>
+      item &&
+      typeof item === 'object' &&
+      typeof (item as Record<string, unknown>).label === 'string' &&
+      typeof (item as Record<string, unknown>).prob === 'number' &&
+      Number.isFinite((item as Record<string, unknown>).prob)
+  )
+}
+
+function isValidPredictResponse(data: unknown): data is PredictResponse {
+  if (!data || typeof data !== 'object') return false
+  const d = data as Record<string, unknown>
+  return (
+    typeof d.gnb_prediction === 'string' &&
+    typeof d.gnb_confidence === 'number' &&
+    Number.isFinite(d.gnb_confidence) &&
+    typeof d.rf_prediction === 'string' &&
+    typeof d.rf_confidence === 'number' &&
+    Number.isFinite(d.rf_confidence) &&
+    (d.gnb_top3 === undefined || isValidTop3(d.gnb_top3)) &&
+    (d.rf_top3 === undefined || isValidTop3(d.rf_top3))
+  )
+}
+
 export default function ColabBridgeLab({ result }: { result: SimulationResult }) {
   const [endpoint, setEndpoint] = useState(() => {
     try {
@@ -36,7 +111,30 @@ export default function ColabBridgeLab({ result }: { result: SimulationResult })
   const [latencyMs, setLatencyMs] = useState<number | null>(null)
   const [sending, setSending] = useState(false)
 
-  const cleanBaseUrl = endpoint.trim().replace(/\/+$/, '')
+  const activeControllersRef = useRef<Set<AbortController>>(new Set())
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    const controllers = activeControllersRef.current
+    return () => {
+      mountedRef.current = false
+      controllers.forEach(c => c.abort())
+      controllers.clear()
+    }
+  }, [])
+
+  const fetchWithTimeout = async (url: string, init: RequestInit): Promise<Response> => {
+    const controller = new AbortController()
+    activeControllersRef.current.add(controller)
+    const timer = window.setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS)
+    try {
+      return await fetch(url, { ...init, signal: controller.signal })
+    } finally {
+      window.clearTimeout(timer)
+      activeControllersRef.current.delete(controller)
+    }
+  }
 
   const saveUrl = (val: string) => {
     setEndpoint(val)
@@ -48,36 +146,46 @@ export default function ColabBridgeLab({ result }: { result: SimulationResult })
   }
 
   const testConnection = async () => {
-    if (!cleanBaseUrl) {
+    const validated = sanitizeBridgeBaseUrl(endpoint)
+    if (!validated.ok) {
       setStatus('error')
-      setErrorMsg('Paste the https://...trycloudflare.com URL printed by the Colab notebook first.')
+      setErrorMsg(validated.error)
       return
     }
     setStatus('testing')
     setErrorMsg(null)
     const t0 = performance.now()
     try {
-      const res = await fetch(`${cleanBaseUrl}/health`, { method: 'GET' })
+      const res = await fetchWithTimeout(`${validated.baseUrl}/health`, { method: 'GET' })
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      const data = (await res.json()) as HealthResponse
-      setHealth(data)
+      const rawData: unknown = await res.json()
+      if (!isValidHealthResponse(rawData)) {
+        throw new Error('Unexpected /health JSON payload from bridge endpoint')
+      }
+      if (!mountedRef.current) return
+      setHealth(rawData)
       setLatencyMs(Math.round(performance.now() - t0))
       setStatus('connected')
     } catch (err) {
+      if (!mountedRef.current) return
       setStatus('error')
       setHealth(null)
+      const isAbort = err instanceof DOMException && err.name === 'AbortError'
       setErrorMsg(
-        err instanceof Error
-          ? `Could not reach Colab runtime (${err.message}). Make sure Cell 3 in Google Colab is running.`
-          : 'Could not reach Colab runtime.'
+        isAbort
+          ? `Colab bridge timed out after ${FETCH_TIMEOUT_MS / 1000}s. Verify the tunnel cell is running.`
+          : err instanceof Error
+            ? `Could not reach Colab runtime (${err.message}). Make sure Cell 3 in Google Colab is running.`
+            : 'Could not reach Colab runtime.'
       )
     }
   }
 
   const sendCurrentRunToColab = async () => {
-    if (!cleanBaseUrl) {
+    const validated = sanitizeBridgeBaseUrl(endpoint)
+    if (!validated.ok) {
       setStatus('error')
-      setErrorMsg('Enter your Google Colab tunnel URL before sending telemetry.')
+      setErrorMsg(validated.error)
       return
     }
     setSending(true)
@@ -86,12 +194,8 @@ export default function ColabBridgeLab({ result }: { result: SimulationResult })
 
     // Map live BB84 simulation metrics to the 9 QKD telemetry columns expected by the Colab ML model
     const qberRatio = result.qber / 100
-    const siftedLen = Math.max(1, result.siftedKey.length)
-    const ones = result.siftedKey.filter(b => b === 1).length
-    const p1 = ones / siftedLen
-    const p0 = 1 - p1
-    const entropy =
-      p1 > 0 && p0 > 0 ? -(p1 * Math.log2(p1) + p0 * Math.log2(p0)) : 0
+    const siftedLen = result.siftedKey.length
+    const entropy = result.measurementEntropy
 
     const payload = {
       Sifted_Key_Length: siftedLen,
@@ -106,25 +210,39 @@ export default function ColabBridgeLab({ result }: { result: SimulationResult })
     }
 
     try {
-      const res = await fetch(`${cleanBaseUrl}/predict`, {
+      const res = await fetchWithTimeout(`${validated.baseUrl}/predict`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
       })
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      const data = (await res.json()) as PredictResponse
-      setPrediction(data)
+      const rawData: unknown = await res.json()
+      if (!isValidPredictResponse(rawData)) {
+        throw new Error('Unexpected /predict JSON payload from bridge endpoint')
+      }
+      if (!mountedRef.current) return
+      setPrediction({
+        ...rawData,
+        gnb_top3: rawData.gnb_top3 ?? [],
+        rf_top3: rawData.rf_top3 ?? []
+      })
       setLatencyMs(Math.round(performance.now() - t0))
       setStatus('connected')
     } catch (err) {
+      if (!mountedRef.current) return
       setStatus('error')
+      const isAbort = err instanceof DOMException && err.name === 'AbortError'
       setErrorMsg(
-        err instanceof Error
-          ? `Colab inference failed (${err.message}). Verify the tunnel cell is still active.`
-          : 'Colab inference failed.'
+        isAbort
+          ? `Colab inference timed out after ${FETCH_TIMEOUT_MS / 1000}s. Verify the tunnel cell is still active.`
+          : err instanceof Error
+            ? `Colab inference failed (${err.message}). Verify the tunnel cell is still active.`
+            : 'Colab inference failed.'
       )
     } finally {
-      setSending(false)
+      if (mountedRef.current) {
+        setSending(false)
+      }
     }
   }
 

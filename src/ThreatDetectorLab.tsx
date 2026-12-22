@@ -66,13 +66,14 @@ export default function ThreatDetectorLab() {
   return (
     <section className="threat-lab">
       <div className="lab-heading">
-        <p className="tag">REAL DATASET TELEMETRY · SUPPLIED KAGGLE CSV</p>
-        <h2>QKD Threat Intelligence &amp; Benchmark Lab</h2>
+        <p className="tag">SIMULATED KAGGLE DATASET · SEPARATE FROM REAL IBM HARDWARE RUN</p>
+        <h2>QKD Threat Lab (Simulated Kaggle Dataset)</h2>
         <p>
-          Trained and evaluated on the actual supplied Kaggle dataset (<code>{source.file}</code> —{' '}
+          Trained and evaluated on the supplied <strong>simulated</strong> Kaggle QKD telemetry dataset (<code>{source.file}</code> —{' '}
           <strong>{profile.rows.toLocaleString()}</strong> rows, <strong>{CLASS_ORDER.length}</strong> balanced classes,{' '}
           <strong>{profile.missingValues}</strong> missing values, <strong>{profile.duplicateRows}</strong> duplicates).
-          A Gaussian Naive Bayes model is fitted strictly on an 80% stratified training split ({model.trainRows.toLocaleString()} rows)
+          This simulated telemetry benchmark is kept strictly separate from the recorded real IBM Quantum hardware run in{' '}
+          <code>07 // IBM HARDWARE</code>. A Gaussian Naive Bayes model is fitted strictly on an 80% stratified training split ({model.trainRows.toLocaleString()} rows)
           and scored on the held-out 20% test split ({model.testRows.toLocaleString()} rows).
         </p>
       </div>
@@ -105,10 +106,10 @@ export default function ThreatDetectorLab() {
       <div className="editorial-panel">
         <div className="results-toolbar">
           <div>
-            <span className="tag">DATASET-DERIVED CLASS AVERAGES</span>
+            <span className="tag">SIMULATED DATASET CLASS AVERAGES</span>
             <h3>Why QBER Alone Misses Stealth Attacks</h3>
             <p className="result-description">
-              Compare real per-class means across all {profile.rows.toLocaleString()} rows. Switch metrics to see
+              Compare simulated per-class means across all {profile.rows.toLocaleString()} rows. Switch metrics to see
               how PNS, Weak RNG, and Detector Blinding stay near 2% QBER while diverging on other telemetry signals.
             </p>
           </div>
