@@ -22,7 +22,7 @@
 Executed locally via Node.js Chrome DevTools Protocol against headless Google Chrome (`--headless=new --use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader`) with explicit mobile device emulation (`Emulation.setDeviceMetricsOverride`: `width: 375`, `height: 812`, `deviceScaleFactor: 2`, `mobile: true`) serving the production build at `http://127.0.0.1:4173/`.
 
 **Console & Runtime Status:** **`0` console errors**, **`0` uncaught page exceptions**, `1` non-fatal warning.  
-**Overall Automated Interactive Suite:** **`13 / 13 PASS`**
+**Overall Automated Interactive Suite:** **`14 / 14 PASS`** (including `PHOSPHOR // CHARCOAL` Dark Mode & `PAPER // STONE` Light Mode live toggle + `qa_cyber_dark_1440.png`, `qa_cyber_light_1440.png`, and `qa_375x812.png` visual verification).
 
 | # | Interactive Check | Result | Observed Evidence |
 |---:|---|---|---|

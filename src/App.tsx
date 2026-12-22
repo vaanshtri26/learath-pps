@@ -1,4 +1,4 @@
-import { lazy, Suspense, useMemo, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import './App.css'
 import {
   securityExplanation,
@@ -9,6 +9,12 @@ import {
 } from './bb84'
 import { POLARIZATION_STATES, photonSymbol, type PolarizationId } from './polarization'
 import { QKD_MODEL_DATA } from './threatClassifier'
+import {
+  BackgroundGridField,
+  SteppedWaveform,
+  TelemetryMarquee,
+  type ThemeMode
+} from './DiagnosticWidgets'
 import PhotonCore from './PhotonCore'
 import MeasurementLab from './MeasurementLab'
 import KeyGenerationLab from './KeyGenerationLab'
@@ -69,6 +75,26 @@ const ATTACK_MODE_LABELS: Record<AttackMode, string> = {
 }
 
 function App() {
+  const [theme, setTheme] = useState<ThemeMode>(() => {
+    try {
+      const saved = window.localStorage.getItem('qshield-theme')
+      return saved === 'light' ? 'light' : 'dark'
+    } catch {
+      return 'dark'
+    }
+  })
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme
+    try {
+      window.localStorage.setItem('qshield-theme', theme)
+    } catch {
+      // ignore storage errors
+    }
+  }, [theme])
+
+  const toggleTheme = () => setTheme(prev => (prev === 'dark' ? 'light' : 'dark'))
+
   const [photonCount, setPhotonCount] = useState(64)
   const [attackMode, setAttackMode] = useState<AttackMode>('none')
   const [channelNoiseRate, setChannelNoiseRate] = useState(0)
@@ -144,6 +170,7 @@ function App() {
 
   return (
     <div className="app qshield-app">
+      <BackgroundGridField theme={theme} />
       <aside className="sidebar">
         <div className="brand-lockup">
           <div className="brand-mark">Q</div>
@@ -186,16 +213,26 @@ function App() {
         <header className="topbar">
           <div className="topbar-title">
             <span>Q-SHIELD</span>
-            <b>/</b>
+            <b>//</b>
             <strong>{NAV_ITEMS.find(item => item.id === activeWorkspace)?.label}</strong>
           </div>
-          <div className="topbar-status">
-            <span className="status-pulse" />
-            <span>QUANTUM CHANNEL</span>
-            <i />
-            <em className={eveEnabled ? 'eve-status' : ''}>
-              {eveEnabled ? ATTACK_MODE_LABELS[attackMode].toUpperCase() : 'NO ACTIVE ATTACK'}
-            </em>
+          <div className="topbar-right">
+            <div className="topbar-status">
+              <span className="status-pulse" />
+              <span>CHANNEL</span>
+              <i />
+              <em className={eveEnabled ? 'eve-status' : ''}>
+                {eveEnabled ? ATTACK_MODE_LABELS[attackMode].toUpperCase() : 'STATUS // NOMINAL'}
+              </em>
+            </div>
+            <button
+              type="button"
+              className="theme-toggle-btn"
+              onClick={toggleTheme}
+              aria-label={`Switch to ${theme === 'dark' ? 'Paper Stone light' : 'Phosphor Charcoal dark'} theme`}
+            >
+              {theme === 'dark' ? 'PAPER // LIGHT' : 'PHOSPHOR // DARK'}
+            </button>
           </div>
         </header>
 
@@ -228,8 +265,10 @@ function App() {
                   </div>
                 </div>
 
-                <PhotonCore eveActive={eveEnabled} />
+                <PhotonCore eveActive={eveEnabled} theme={theme} />
               </section>
+
+              <SteppedWaveform result={result} />
 
               {tourOpen && (
                 <section className="guided-tour-panel" aria-label="Beginner guided tour">
@@ -763,6 +802,7 @@ function App() {
                       runSimulation(nextMode)
                     }}
                     selectedPhoton={selectedBB84Photon}
+                    theme={theme}
                   />
                 </Suspense>
               </div>
@@ -1079,9 +1119,10 @@ function App() {
         </main>
 
         <footer className="app-footer">
-          <span>Q-SHIELD · EDUCATIONAL BB84 SIMULATOR &amp; KAGGLE QKD TELEMETRY LAB</span>
-          <span>CLIENT-SIDE ONLY · NOT PHYSICAL QUANTUM HARDWARE</span>
+          <span>Q-SHIELD // EDUCATIONAL BB84 SIMULATOR &amp; KAGGLE QKD TELEMETRY LAB</span>
+          <span>CLIENT-SIDE ONLY // NOT PHYSICAL QUANTUM HARDWARE</span>
         </footer>
+        <TelemetryMarquee result={result} eveEnabled={eveEnabled} theme={theme} />
       </div>
     </div>
   )

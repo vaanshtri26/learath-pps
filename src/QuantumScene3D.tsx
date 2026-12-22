@@ -4,6 +4,7 @@ import { OrbitControls, Stars, Text, Float, Line } from '@react-three/drei'
 import * as THREE from 'three'
 import type { SimulationResult, Photon as BB84Photon } from './bb84'
 import { polarizationRadians } from './polarization'
+import type { ThemeMode } from './DiagnosticWidgets'
 import WebGLErrorBoundary from './WebGLErrorBoundary'
 
 type OrbitControlsInstance = ComponentRef<typeof OrbitControls>
@@ -17,6 +18,7 @@ type SceneProps = {
   onInitialize: () => void
   onToggleEve: () => void
   selectedPhoton: BB84Photon | null
+  theme?: ThemeMode
 }
 
 function NetworkNode({
@@ -315,6 +317,7 @@ export default function QuantumScene3D({
   onInitialize,
   onToggleEve,
   selectedPhoton,
+  theme = 'dark',
 }: SceneProps) {
   const sectionRef = useRef<HTMLElement>(null)
   const controlsRef = useRef<OrbitControlsInstance | null>(null)
@@ -404,7 +407,7 @@ export default function QuantumScene3D({
             dpr={[1, 1.5]}
             gl={{ antialias: true }}
           >
-            <color attach="background" args={['#050816']} />
+            <color attach="background" args={[theme === 'dark' ? '#141110' : '#262320']} />
             <QuantumNetwork
               eveEnabled={eveEnabled}
               result={result}

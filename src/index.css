@@ -1,6 +1,6 @@
 :root {
+  --mono: 'IBM Plex Mono', 'Space Mono', ui-monospace, 'Cascadia Code', Consolas, monospace;
   --sans: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  --mono: ui-monospace, 'Cascadia Code', Consolas, monospace;
   font-family: var(--sans);
   line-height: 1.5;
   font-synthesis: none;
@@ -46,9 +46,9 @@ textarea {
 
 code {
   font-family: var(--mono);
-  font-size: 0.9em;
+  font-size: 0.88em;
   padding: 2px 6px;
-  border-radius: 5px;
-  background: rgba(101, 230, 255, 0.1);
-  color: #a6f2ff;
+  border: 1px solid var(--qs-grid);
+  background: var(--qs-surface-alt);
+  color: var(--qs-ink);
 }

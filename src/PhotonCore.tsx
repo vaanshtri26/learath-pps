@@ -1,47 +1,84 @@
 import { useEffect, useRef, useState } from 'react'
 import { POLARIZATION_STATES, type PolarizationId } from './polarization'
+import type { ThemeMode } from './DiagnosticWidgets'
+import { QKD_MODEL_DATA } from './threatClassifier'
 
 interface Props {
   eveActive: boolean
+  theme: ThemeMode
 }
 
-interface Particle {
-  rNorm: number
-  phase: number
-  spread: number
-  size: number
-  speed: number
-}
+type Vec3 = [number, number, number]
 
-const PARTICLE_COUNT = 180
+const COUNT = 260
 
-function createParticles(): Particle[] {
-  const list: Particle[] = []
-  for (let i = 0; i < PARTICLE_COUNT; i++) {
-    // Deterministic seeded distribution so render is crisp and repeatable
-    const s1 = Math.sin(i * 12.9898) * 43758.5453
-    const s2 = Math.sin(i * 78.233) * 24634.6345
-    const s3 = Math.sin(i * 39.425) * 19283.1234
-    const f1 = s1 - Math.floor(s1)
-    const f2 = s2 - Math.floor(s2)
-    const f3 = s3 - Math.floor(s3)
-    list.push({
-      rNorm: (f1 * 2 - 1), // -1..1 along polarization axis
-      phase: f2 * Math.PI * 2,
-      spread: (f3 - 0.5) * 2,
-      size: 1.1 + f2 * 1.9,
-      speed: 0.4 + f3 * 0.9
-    })
+function buildTopologies(): Record<PolarizationId, Vec3[]> {
+  const H: Vec3[] = []
+  const V: Vec3[] = []
+  const D: Vec3[] = []
+  const A: Vec3[] = []
+
+  for (let i = 0; i < COUNT; i++) {
+    const t = i / COUNT
+    const angle = (i * 2.39996) % (Math.PI * 2) // golden angle
+    const ring = (i % 13) / 13
+    const layer = ((i % 7) - 3) * 0.14
+
+    // H (+0): Horizontal ribbed bar + dense circular core
+    if (i < 90) {
+      const r = 0.28 * Math.sqrt(i / 90)
+      H.push([Math.cos(angle) * r, Math.sin(angle) * r, layer * 0.7])
+    } else {
+      const x = ((i - 90) / (COUNT - 90)) * 2 - 1
+      const rib = ((i % 5) - 2) * 0.08
+      H.push([x * 0.96, rib, Math.sin(x * Math.PI * 3) * 0.18])
+    }
+
+    // V (+1): 3D plus-sign cross of ribbed bars
+    const arm = i % 3
+    const u = (t * 2 - 1) * 0.95
+    const w = ((i % 5) - 2) * 0.065
+    if (arm === 0) V.push([w, u, Math.cos(u * 4) * 0.12])
+    else if (arm === 1) V.push([u * 0.78, w, Math.sin(u * 4) * 0.12])
+    else V.push([Math.cos(angle) * 0.34, Math.sin(angle) * 0.34, u * 0.35])
+
+    // D (×0): 4-pointed diagonal pinwheel star (+45°) with core
+    if (i < 80) {
+      const r = 0.3 * Math.sqrt(i / 80)
+      D.push([Math.cos(angle) * r, Math.sin(angle) * r, Math.sin(angle * 2) * 0.16])
+    } else {
+      const blade = i % 4
+      const baseA = Math.PI / 4 + (blade * Math.PI) / 2
+      const dist = 0.25 + ring * 0.72
+      const spread = ((i % 7) - 3) * 0.032 * (1.2 - ring * 0.7)
+      const px = Math.cos(baseA) * dist - Math.sin(baseA) * spread
+      const py = Math.sin(baseA) * dist + Math.cos(baseA) * spread
+      D.push([px, py, (ring - 0.5) * 0.26])
+    }
+
+    // A (×1): Octagonal geometric turbine (-45°)
+    const spoke = i % 8
+    const aAng = -Math.PI / 4 + (spoke * Math.PI) / 4
+    const rOct = i < 70 ? 0.28 * Math.sqrt(i / 70) : 0.34 + ring * 0.62
+    const twist = (ring - 0.5) * 0.32
+    A.push([
+      Math.cos(aAng + twist) * rOct,
+      Math.sin(aAng + twist) * rOct,
+      Math.cos(spoke * 2 + ring * 4) * 0.24
+    ])
   }
-  return list
+
+  return { H, V, D, A }
 }
 
-const PARTICLES = createParticles()
+const TOPOLOGIES = buildTopologies()
 
-export default function PhotonCore({ eveActive }: Props) {
-  const [stateId, setStateId] = useState<PolarizationId>('H')
+export default function PhotonCore({ eveActive, theme }: Props) {
+  const [stateId, setStateId] = useState<PolarizationId>('D')
   const [localDisturb, setLocalDisturb] = useState(false)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const pointerRef = useRef({ x: 0, y: 0 })
+  const currentPtsRef = useRef<Vec3[]>(TOPOLOGIES.D.map(p => [...p]))
 
   const disturbed = eveActive || localDisturb
   const current = POLARIZATION_STATES.find(s => s.id === stateId)!
@@ -57,28 +94,28 @@ export default function PhotonCore({ eveActive }: Props) {
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
 
     let rafId = 0
+    let rotY = 0.35
+    const rotX = 0.22
     let t = 0
 
     const draw = () => {
       const dpr = Math.min(window.devicePixelRatio || 1, 2)
-      const w = canvas.clientWidth || 380
-      const h = canvas.clientHeight || 260
+      const w = canvas.clientWidth || 360
+      const h = canvas.clientHeight || 250
       if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
         canvas.width = Math.round(w * dpr)
         canvas.height = Math.round(h * dpr)
       }
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
 
-      // Deep instrument backdrop
-      ctx.fillStyle = disturbed ? '#170914' : '#061121'
+      const isDark = theme === 'dark'
+      ctx.fillStyle = isDark
+        ? disturbed ? '#1d1011' : '#141110'
+        : disturbed ? '#cfc0bd' : '#c9c2b9'
       ctx.fillRect(0, 0, w, h)
 
-      const cx = w / 2
-      const cy = h / 2
-      const radius = Math.min(w, h) * 0.36
-
-      // Fine diagnostic grid
-      ctx.strokeStyle = disturbed ? 'rgba(255, 101, 126, 0.08)' : 'rgba(101, 230, 255, 0.07)'
+      // Subtle architectural gridlines
+      ctx.strokeStyle = isDark ? 'rgba(230, 223, 213, 0.06)' : 'rgba(30, 28, 26, 0.08)'
       ctx.lineWidth = 1
       for (let x = 24; x < w; x += 24) {
         ctx.beginPath()
@@ -93,77 +130,78 @@ export default function PhotonCore({ eveActive }: Props) {
         ctx.stroke()
       }
 
-      // Outer reference rings (rectilinear + diagonal ticks)
-      ctx.strokeStyle = disturbed ? 'rgba(255, 101, 126, 0.28)' : 'rgba(101, 230, 255, 0.22)'
-      ctx.beginPath()
-      ctx.arc(cx, cy, radius, 0, Math.PI * 2)
-      ctx.stroke()
+      const cx = w / 2
+      const cy = h / 2
+      const scale = Math.min(w, h) * 0.4
 
-      ctx.setLineDash([4, 5])
-      ctx.beginPath()
-      ctx.arc(cx, cy, radius * 0.62, 0, Math.PI * 2)
-      ctx.stroke()
-      ctx.setLineDash([])
+      // Morph current 3D points smoothly toward selected BB84 topology
+      const target = TOPOLOGIES[stateId]
+      const pts = currentPtsRef.current
+      const lerpFactor = reducedMotion ? 1 : 0.11
 
-      // Basis reference axes (+ or ×)
-      const baseAngles = current.basis === '+' ? [0, Math.PI / 2] : [Math.PI / 4, -Math.PI / 4]
-      ctx.strokeStyle = 'rgba(158, 183, 207, 0.22)'
-      for (const a of baseAngles) {
-        ctx.beginPath()
-        ctx.moveTo(cx - Math.cos(a) * (radius + 14), cy + Math.sin(a) * (radius + 14))
-        ctx.lineTo(cx + Math.cos(a) * (radius + 14), cy - Math.sin(a) * (radius + 14))
-        ctx.stroke()
+      for (let i = 0; i < COUNT; i++) {
+        pts[i][0] += (target[i][0] - pts[i][0]) * lerpFactor
+        pts[i][1] += (target[i][1] - pts[i][1]) * lerpFactor
+        pts[i][2] += (target[i][2] - pts[i][2]) * lerpFactor
       }
 
-      // Active polarization axis (screen Y is inverted vs math Y)
-      const theta = current.radians
-      const cosT = Math.cos(theta)
-      const sinT = -Math.sin(theta)
-      const perpX = -sinT
-      const perpY = cosT
+      const ry = rotY + pointerRef.current.x * 0.45
+      const rx = rotX + pointerRef.current.y * 0.35
+      const cosY = Math.cos(ry)
+      const sinY = Math.sin(ry)
+      const cosX = Math.cos(rx)
+      const sinX = Math.sin(rx)
 
-      // Main polarization vector beam
-      ctx.strokeStyle = disturbed ? '#ff657e' : '#65e6ff'
-      ctx.lineWidth = 2.2
+      // Outer reference ring
+      ctx.strokeStyle = isDark ? 'rgba(230, 223, 213, 0.16)' : 'rgba(30, 28, 26, 0.22)'
       ctx.beginPath()
-      ctx.moveTo(cx - cosT * radius, cy - sinT * radius)
-      ctx.lineTo(cx + cosT * radius, cy + sinT * radius)
+      ctx.arc(cx, cy, scale * 0.92, 0, Math.PI * 2)
       ctx.stroke()
 
-      // Luminous particle-built polarization rosette
-      for (const p of PARTICLES) {
-        const osc = reducedMotion ? 0 : Math.sin(t * p.speed + p.phase)
-        const along = p.rNorm * radius * (0.92 + 0.08 * osc)
-        const lateralBase = (1 - Math.abs(p.rNorm)) * 18 + 4
-        const lateralScatter = disturbed
-          ? p.spread * (lateralBase * 2.4 + 14 * Math.abs(osc))
-          : p.spread * lateralBase * (0.7 + 0.3 * Math.cos(t * 0.8 + p.phase))
-
-        const px = cx + cosT * along + perpX * lateralScatter
-        const py = cy + sinT * along + perpY * lateralScatter
-
-        const alpha = Math.max(0.2, 0.9 - Math.abs(p.rNorm) * 0.55)
-        ctx.fillStyle = disturbed
-          ? `rgba(255, 118, 145, ${alpha})`
-          : p.rNorm > 0
-            ? `rgba(101, 230, 255, ${alpha})`
-            : `rgba(167, 139, 250, ${alpha})`
-        ctx.beginPath()
-        ctx.arc(px, py, p.size, 0, Math.PI * 2)
-        ctx.fill()
+      // Project & depth-sort 3D voxel beads
+      const projected: { x: number; y: number; z: number; idx: number }[] = []
+      for (let i = 0; i < COUNT; i++) {
+        let [x, y, z] = pts[i]
+        if (disturbed) {
+          const jitter = reducedMotion ? 0.16 : 0.16 + 0.08 * Math.sin(t * 5 + i)
+          x += Math.sin(i * 19.3 + t * 2) * jitter
+          y += Math.cos(i * 11.7 + t * 2) * jitter
+          z += Math.sin(i * 7.1 + t * 2) * jitter
+        }
+        // Rotate Y then X
+        const x1 = x * cosY - z * sinY
+        const z1 = x * sinY + z * cosY
+        const y2 = y * cosX - z1 * sinX
+        const z2 = y * sinX + z1 * cosX
+        const persp = 2.6 / (2.6 - z2)
+        projected.push({
+          x: cx + x1 * scale * persp,
+          y: cy - y2 * scale * persp,
+          z: z2,
+          idx: i
+        })
       }
 
-      // Luminous center core
-      const grad = ctx.createRadialGradient(cx, cy, 2, cx, cy, 22)
-      grad.addColorStop(0, '#ffffff')
-      grad.addColorStop(0.4, disturbed ? 'rgba(255, 101, 126, 0.7)' : 'rgba(101, 230, 255, 0.7)')
-      grad.addColorStop(1, 'rgba(0, 0, 0, 0)')
-      ctx.fillStyle = grad
-      ctx.beginPath()
-      ctx.arc(cx, cy, 22, 0, Math.PI * 2)
-      ctx.fill()
+      projected.sort((a, b) => a.z - b.z)
+
+      for (const p of projected) {
+        const depth = Math.max(0.25, Math.min(1, (p.z + 1.1) / 2.2))
+        const sz = 1.6 + depth * 2.1
+        if (disturbed) {
+          ctx.fillStyle = isDark
+            ? `rgba(255, 108, 122, ${0.35 + depth * 0.6})`
+            : `rgba(168, 36, 51, ${0.4 + depth * 0.55})`
+        } else {
+          ctx.fillStyle = isDark
+            ? `rgba(230, 223, 213, ${0.28 + depth * 0.68})`
+            : `rgba(30, 28, 26, ${0.3 + depth * 0.68})`
+        }
+        // Crisp square voxel beads matching the diagnostic theme
+        ctx.fillRect(p.x - sz / 2, p.y - sz / 2, sz, sz)
+      }
 
       if (!reducedMotion) {
+        rotY += 0.008
         t += 0.025
         rafId = window.requestAnimationFrame(draw)
       }
@@ -173,25 +211,47 @@ export default function PhotonCore({ eveActive }: Props) {
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId)
     }
-  }, [current, disturbed])
+  }, [stateId, disturbed, theme])
+
+  const ds = QKD_MODEL_DATA
 
   return (
-    <div className={`photon-core-instrument ${disturbed ? 'is-disturbed' : ''}`}>
+    <div
+      className={`photon-core-instrument viewfinder-card ${disturbed ? 'is-disturbed' : ''}`}
+      onMouseMove={e => {
+        const rect = e.currentTarget.getBoundingClientRect()
+        pointerRef.current = {
+          x: ((e.clientX - rect.left) / rect.width - 0.5) * 2,
+          y: ((e.clientY - rect.top) / rect.height - 0.5) * 2
+        }
+      }}
+      onMouseLeave={() => {
+        pointerRef.current = { x: 0, y: 0 }
+      }}
+    >
       <div className="instrument-corner tl" aria-hidden="true" />
       <div className="instrument-corner tr" aria-hidden="true" />
       <div className="instrument-corner bl" aria-hidden="true" />
       <div className="instrument-corner br" aria-hidden="true" />
+      <div className="reg-mark" aria-hidden="true" />
 
       <div className="instrument-header">
-        <span>POLARIZATION CORE · {current.ket}</span>
-        <strong>{disturbed ? 'EVE DISTURBANCE' : `BASIS ${current.basis} · ${current.angle}`}</strong>
+        <span>CORE STABILITY // {current.ket}</span>
+        <strong>{disturbed ? 'STATUS // DISTURBED' : `BASIS ${current.basis} · ${current.angle}`}</strong>
       </div>
 
       <canvas
         ref={canvasRef}
         className="photon-core-canvas"
-        aria-label={`Interactive photon polarization core showing ${current.name} state (${current.angle})`}
+        aria-label={`Interactive 3D point-cloud photon core showing ${current.name} state (${current.angle})`}
       />
+
+      <div className="core-numeric-matrix" aria-label="Verified QKD telemetry readout">
+        <span>DATASET // {ds.profile.rows.toLocaleString()} SESSIONS</span>
+        <span>HELD-OUT ACC // {(ds.metrics.accuracy * 100).toFixed(2)}%</span>
+        <span>NB DETECT // {(ds.metrics.binary.naiveBayes.detectionRate * 100).toFixed(1)}%</span>
+        <span>QBER RULE // {(ds.metrics.binary.qberOnlyRule.detectionRate * 100).toFixed(1)}%</span>
+      </div>
 
       <div className="instrument-controls">
         <div className="core-state-buttons" role="group" aria-label="Select photon polarization state">
@@ -213,7 +273,7 @@ export default function PhotonCore({ eveActive }: Props) {
           onClick={() => setLocalDisturb(v => !v)}
           aria-pressed={disturbed}
         >
-          {disturbed ? 'Reset Channel' : 'Simulate Eve Scatter'}
+          {disturbed ? 'RESET CORE' : 'SIMULATE EVE'}
         </button>
       </div>
     </div>
